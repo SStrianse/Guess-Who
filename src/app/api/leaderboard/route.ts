@@ -1,13 +1,13 @@
 import { errorResponse, json } from "@/lib/http";
-import { listLeaderboard } from "@/lib/leaderboard";
+import { listLiveLeaderboard, listSlidesArchive } from "@/lib/leaderboard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const rows = await listLeaderboard();
-    return json({ rows });
+    const [live, archive] = await Promise.all([listLiveLeaderboard(), listSlidesArchive()]);
+    return json({ live, archive, rows: live });
   } catch (error) {
     return errorResponse(error);
   }

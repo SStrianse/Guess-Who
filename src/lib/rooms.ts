@@ -337,9 +337,6 @@ export async function act(
 
     if (action === "guess") {
       if (state.status !== "playing") throw Object.assign(new Error("Game is not in play"), { status: 400 });
-      if (state.turnPlayerId && state.turnPlayerId !== you.id) {
-        throw Object.assign(new Error("Wait for your turn to guess"), { status: 400 });
-      }
       if (!opponent?.secretId) throw Object.assign(new Error("Opponent has not picked"), { status: 400 });
       const characterId = String(payload.characterId ?? "");
       if (!CHARACTER_IDS.has(characterId)) throw Object.assign(new Error("Unknown character"), { status: 400 });

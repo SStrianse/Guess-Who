@@ -25,27 +25,34 @@ function toRow(row: DbRow): LeaderboardRow {
   };
 }
 
-export async function listLeaderboard(): Promise<LeaderboardRow[]> {
+export async function listLiveLeaderboard(): Promise<LeaderboardRow[]> {
   const rows = await sql<DbRow>(
-    "select id, name, wins, losses, ties, games_played from leaderboard order by wins desc, games_played desc, name asc",
+    "select id, name, wins, losses, ties, games_played from live_leaderboard order by wins desc, games_played desc, name asc",
   );
   return rows.map(toRow);
 }
 
-async function findOrCreate(name: string): Promise<DbRow> {
+export async function listSlidesArchive(): Promise<LeaderboardRow[]> {
+  const rows = await sql<DbRow>(
+    "select id, name, wins, losses, ties, games_played from slides_archive order by wins desc, games_played desc, name asc",
+  );
+  return rows.map(toRow);
+}
+
+async function findOrCreateLive(name: string): Promise<DbRow> {
   const cleaned = cleanName(name);
   const key = nameKey(cleaned);
   if (!key) throw new Error("Name required");
   const existing = await sql<DbRow>(
-    "select id, name, wins, losses, ties, games_played from leaderboard where name_key = $1",
+    "select id, name, wins, losses, ties, games_played from live_leaderboard where name_key = $1",
     [key],
   );
   if (existing[0]) return existing[0];
-  const id = `p_${key.replace(/[^a-z0-9]+/g, "-").slice(0, 40)}_${Math.random().toString(36).slice(2, 8)}`;
+  const id = `live_${key.replace(/[^a-z0-9]+/g, "-").slice(0, 40)}_${Math.random().toString(36).slice(2, 8)}`;
   const inserted = await sql<DbRow>(
-    `insert into leaderboard (id, name, name_key, wins, losses, ties, games_played, seeded)
-     values ($1, $2, $3, 0, 0, 0, 0, false)
-     on conflict (name_key) do update set name = leaderboard.name
+    `insert into live_leaderboard (id, name, name_key, wins, losses, ties, games_played)
+     values ($1, $2, $3, 0, 0, 0, 0)
+     on conflict (name_key) do update set name = live_leaderboard.name
      returning id, name, wins, losses, ties, games_played`,
     [id, cleaned, key],
   );
@@ -69,27 +76,27 @@ export async function recordMatch(opts: {
   );
   if (!inserted[0]) return false;
 
-  const a = await findOrCreate(opts.playerA);
-  const b = await findOrCreate(opts.playerB);
+  const a = await findOrCreateLive(opts.playerA);
+  const b = await findOrCreateLive(opts.playerB);
 
   if (opts.outcome === "tie") {
     await sql(
-      `update leaderboard set ties = ties + 1, games_played = games_played + 1 where id = $1`,
+      `update live_leaderboard set ties = ties + 1, games_played = games_played + 1 where id = $1`,
       [a.id],
     );
     await sql(
-      `update leaderboard set ties = ties + 1, games_played = games_played + 1 where id = $1`,
+      `update live_leaderboard set ties = ties + 1, games_played = games_played + 1 where id = $1`,
       [b.id],
     );
   } else {
     const winner = opts.outcome === "a" ? a : b;
     const loser = opts.outcome === "a" ? b : a;
     await sql(
-      `update leaderboard set wins = wins + 1, games_played = games_played + 1 where id = $1`,
+      `update live_leaderboard set wins = wins + 1, games_played = games_played + 1 where id = $1`,
       [winner.id],
     );
     await sql(
-      `update leaderboard set losses = losses + 1, games_played = games_played + 1 where id = $1`,
+      `update live_leaderboard set losses = losses + 1, games_played = games_played + 1 where id = $1`,
       [loser.id],
     );
   }

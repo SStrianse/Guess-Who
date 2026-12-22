@@ -56,6 +56,8 @@ export function GameApp() {
   const [rulesOpen, setRulesOpen] = useState(false);
   const [boardOpen, setBoardOpen] = useState(false);
   const [leaders, setLeaders] = useState<LeaderboardRow[]>([]);
+  const [archive, setArchive] = useState<LeaderboardRow[]>([]);
+  const [boardTab, setBoardTab] = useState<"live" | "archive">("live");
   const [sortKey, setSortKey] = useState<"wins" | "winPct" | "gamesPlayed">("wins");
 
   const [token, setToken] = useState("");
@@ -74,8 +76,9 @@ export function GameApp() {
   const [freePeek, setFreePeek] = useState(false);
 
   const loadLeaders = useCallback(async () => {
-    const data = await api<{ rows: LeaderboardRow[] }>("/api/leaderboard");
-    setLeaders(data.rows);
+    const data = await api<{ live: LeaderboardRow[]; archive: LeaderboardRow[] }>("/api/leaderboard");
+    setLeaders(data.live);
+    setArchive(data.archive);
   }, []);
 
   useEffect(() => {
@@ -119,13 +122,23 @@ export function GameApp() {
     if (room?.status === "finished") loadLeaders().catch(() => undefined);
   }, [room?.status, loadLeaders]);
 
+  useEffect(() => {
+    if (!boardOpen) return;
+    loadLeaders().catch(() => undefined);
+    const id = window.setInterval(() => {
+      loadLeaders().catch(() => undefined);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [boardOpen, loadLeaders]);
+
   const sortedLeaders = useMemo(() => {
-    return [...leaders].sort((a, b) => {
+    const source = boardTab === "live" ? leaders : archive;
+    return [...source].sort((a, b) => {
       if (sortKey === "winPct") return b.winPct - a.winPct || b.wins - a.wins;
       if (sortKey === "gamesPlayed") return b.gamesPlayed - a.gamesPlayed || b.wins - a.wins;
       return b.wins - a.wins || b.winPct - a.winPct;
     });
-  }, [leaders, sortKey]);
+  }, [leaders, archive, boardTab, sortKey]);
 
   async function createRoom() {
     setBusy(true);
@@ -170,7 +183,7 @@ export function GameApp() {
   }
 
   async function act(action: string, payload: Record<string, unknown> = {}) {
-    if (!room || !token) return;
+    if (!room || !token) return false;
     setError("");
     try {
       const data = await api<{ room: PublicRoom }>(`/api/rooms/${room.code}`, {
@@ -179,8 +192,11 @@ export function GameApp() {
         body: JSON.stringify({ action, payload }),
       });
       setRoom(data.room);
+      if (action === "guess" || action === "acceptTie") await loadLeaders();
+      return true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed");
+      return false;
     }
   }
 
@@ -279,7 +295,7 @@ export function GameApp() {
         </button>
         <div className="top-actions">
           <button className="btn ghost" onClick={() => setRulesOpen(true)}>House Rules</button>
-          <button className="btn ghost" onClick={() => { setBoardOpen(true); loadLeaders().catch(() => undefined); }}>Leaderboard</button>
+          <button className="btn ghost" onClick={() => { setBoardTab("live"); setBoardOpen(true); loadLeaders().catch(() => undefined); }}>Leaderboard</button>
         </div>
       </header>
 
@@ -287,7 +303,7 @@ export function GameApp() {
         <section className="hero">
           <h1>Class board is open.</h1>
           <p className="lede">
-            Thirty faces, one secret person, and a leaderboard that already remembers who has been winning.
+            Thirty faces, one secret person, and a live leaderboard that updates as soon as a game finishes.
             Play online, pass one laptop, or flip cards solo while you talk it out.
           </p>
           <div className="mode-grid">
@@ -692,8 +708,16 @@ export function GameApp() {
       {boardOpen && (
         <div className="modal-backdrop" onClick={() => setBoardOpen(false)}>
           <div className="modal-card stack" onClick={(e) => e.stopPropagation()}>
-            <h2>Leaderboard</h2>
-            <p className="muted">Seeded from the class slides. Online and Pass & Play results get added here.</p>
+            <h2>{boardTab === "live" ? "Live Leaderboard" : "Original Slides Archive"}</h2>
+            <div className="row">
+              <button className={`chip ${boardTab === "live" ? "active" : ""}`} onClick={() => setBoardTab("live")}>Live Leaderboard</button>
+              <button className={`chip ${boardTab === "archive" ? "active" : ""}`} onClick={() => setBoardTab("archive")}>Original Slides Archive</button>
+            </div>
+            <p className="muted">
+              {boardTab === "live"
+                ? "Starts fresh. Online and Pass & Play games update this board as soon as they finish."
+                : "The class records from the original slides. These numbers stay as they were."}
+            </p>
             <div className="row">
               <button className={`chip ${sortKey === "wins" ? "active" : ""}`} onClick={() => setSortKey("wins")}>Wins</button>
               <button className={`chip ${sortKey === "winPct" ? "active" : ""}`} onClick={() => setSortKey("winPct")}>Win %</button>
@@ -713,7 +737,11 @@ export function GameApp() {
                   </tr>
                 </thead>
                 <tbody>
-                  {sortedLeaders.map((row) => (
+                  {sortedLeaders.length === 0 ? (
+                    <tr>
+                      <td colSpan={6}>No games finished yet. Win one and it shows up here.</td>
+                    </tr>
+                  ) : sortedLeaders.map((row) => (
                     <tr key={row.id}>
                       <td>{row.name}</td>
                       <td>{row.wins}</td>
@@ -821,7 +849,7 @@ function OnlineGame({
   guessId: string | null;
   setGuessOpen: (value: boolean) => void;
   setGuessId: (value: string | null) => void;
-  act: (action: string, payload?: Record<string, unknown>) => Promise<void>;
+  act: (action: string, payload?: Record<string, unknown>) => Promise<boolean>;
   copyLink: () => Promise<void>;
   goHome: () => void;
 }) {
@@ -847,7 +875,7 @@ function OnlineGame({
         {error ? <div className="error">{error}</div> : null}
         {!room.opponent && <div className="info-banner">Share the code {room.code} or the copied link.</div>}
         {room.status === "playing" && (
-          <div className="turn-banner">{yourTurn ? "Your turn — ask, flip, or guess." : `${room.opponent?.name ?? "Opponent"} is up. You can still flip cards.`}</div>
+          <div className="turn-banner">{yourTurn ? "Your turn — ask, flip, or guess." : `${room.opponent?.name ?? "Opponent"} is up. You can still flip cards or make a final guess.`}</div>
         )}
       </div>
 
@@ -888,7 +916,7 @@ function OnlineGame({
               <button className="btn secondary" onClick={() => act("undo")} disabled={!room.you.canUndo}>Undo</button>
               <button className="btn secondary" onClick={() => act("reset")}>Reset board</button>
               <button className="btn secondary" onClick={() => act("endTurn")}>End turn</button>
-              <button className="btn danger" disabled={!yourTurn} onClick={() => setGuessOpen(true)}>Guess</button>
+              <button className="btn danger" onClick={() => setGuessOpen(true)}>Guess</button>
             </div>
             <Board
               title={`${room.you.name}'s board`}
@@ -979,11 +1007,18 @@ function OnlineGame({
         <div className="modal-backdrop" onClick={() => setGuessOpen(false)}>
           <div className="modal-card stack" onClick={(e) => e.stopPropagation()}>
             <h2>Guess their person</h2>
-            <p className="muted">A wrong guess loses the game. The server checks the secret.</p>
-            <div className="name-picks">
+            <p className="muted">You can guess at any time. A wrong guess loses the game.</p>
+            {error ? <div className="error">{error}</div> : null}
+            <div className="guess-grid">
               {CHARACTERS.map((character) => (
-                <button key={character.id} className={`chip ${guessId === character.id ? "active" : ""}`} onClick={() => setGuessId(character.id)}>
-                  {character.name}
+                <button
+                  key={character.id}
+                  type="button"
+                  className={`guess-card ${guessId === character.id ? "active" : ""}`}
+                  onClick={() => setGuessId(character.id)}
+                >
+                  <img src={character.image} alt="" />
+                  <span>{character.name}</span>
                 </button>
               ))}
             </div>
@@ -993,12 +1028,13 @@ function OnlineGame({
                 disabled={!guessId}
                 onClick={async () => {
                   if (!guessId) return;
-                  await act("guess", { characterId: guessId });
+                  const ok = await act("guess", { characterId: guessId });
+                  if (!ok) return;
                   setGuessOpen(false);
                   setGuessId(null);
                 }}
               >
-                Lock guess
+                Final Guess
               </button>
               <button className="btn secondary" onClick={() => setGuessOpen(false)}>Cancel</button>
             </div>
