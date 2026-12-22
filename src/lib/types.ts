@@ -18,6 +18,7 @@ export type PlayerRecord = {
   history: string[][];
   ready: boolean;
   lastSeen: number;
+  guessesLeft: number;
 };
 
 export type RoomState = {
@@ -44,6 +45,7 @@ export type PublicPlayer = {
   hasSecret: boolean;
   eliminatedCount: number;
   connected: boolean;
+  guessesLeft: number;
 };
 
 export type PublicRoom = {
@@ -58,6 +60,8 @@ export type PublicRoom = {
     eliminated: string[];
     ready: boolean;
     canUndo: boolean;
+    guessesLeft: number;
+    guessLimit: number;
   };
   opponent: PublicPlayer | null;
   qa: QaEntry[];

@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { CHARACTER_IDS, CHARACTERS, cleanName } from "./characters";
+import { CHARACTER_IDS, CHARACTERS, cleanName, guessLimit } from "./characters";
 import { sql } from "./db";
 import { recordMatch } from "./leaderboard";
 import type { PlayerRecord, PublicRoom, RoomState } from "./types";
@@ -28,6 +28,7 @@ function emptyPlayer(name: string): PlayerRecord {
     history: [],
     ready: false,
     lastSeen: Date.now(),
+    guessesLeft: 0,
   };
 }
 
@@ -39,12 +40,14 @@ function freshBoard(player: PlayerRecord): PlayerRecord {
     history: [],
     ready: false,
     lastSeen: Date.now(),
+    guessesLeft: 0,
   };
 }
 
 export function publicRoom(state: RoomState, you: PlayerRecord, version: number): PublicRoom {
   const opponent = state.players.find((p) => p.id !== you.id) ?? null;
   const finished = state.status === "finished";
+  const limit = guessLimit(state.ranked !== false);
   return {
     code: state.code,
     status: state.status,
@@ -57,6 +60,8 @@ export function publicRoom(state: RoomState, you: PlayerRecord, version: number)
       eliminated: you.eliminated,
       ready: you.ready,
       canUndo: you.history.length > 0,
+      guessesLeft: you.guessesLeft ?? limit,
+      guessLimit: limit,
     },
     opponent: opponent
       ? {
@@ -66,6 +71,7 @@ export function publicRoom(state: RoomState, you: PlayerRecord, version: number)
           hasSecret: Boolean(opponent.secretId),
           eliminatedCount: opponent.eliminated.length,
           connected: Date.now() - opponent.lastSeen < 20000,
+          guessesLeft: opponent.guessesLeft ?? limit,
         }
       : null,
     qa: state.qa,
@@ -217,6 +223,8 @@ function maybeStart(state: RoomState) {
     state.lastGuess = null;
     state.tieProposedBy = null;
     state.rematchVotes = [];
+    const limit = guessLimit(state.ranked !== false);
+    for (const player of state.players) player.guessesLeft = limit;
   }
 }
 
@@ -346,17 +354,24 @@ export async function act(
       if (!opponent?.secretId) throw Object.assign(new Error("Opponent has not picked"), { status: 400 });
       const characterId = String(payload.characterId ?? "");
       if (!CHARACTER_IDS.has(characterId)) throw Object.assign(new Error("Unknown character"), { status: 400 });
+      const limit = guessLimit(state.ranked !== false);
+      const left = you.guessesLeft ?? limit;
+      if (left <= 0) throw Object.assign(new Error("No guesses left"), { status: 400 });
       const correct = opponent.secretId === characterId;
       state.lastGuess = { byId: you.id, characterId, correct };
-      state.status = "finished";
       state.tieProposedBy = null;
       if (correct) {
+        state.status = "finished";
         state.outcome = "win";
         state.winnerId = you.id;
-      } else {
-        state.outcome = "win";
-        state.winnerId = opponent.id;
+        await finishIfNeeded(state);
+        return;
       }
+      you.guessesLeft = left - 1;
+      if (you.guessesLeft > 0) return;
+      state.status = "finished";
+      state.outcome = "win";
+      state.winnerId = opponent.id;
       await finishIfNeeded(state);
       return;
     }

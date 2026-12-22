@@ -41,6 +41,10 @@ export const CHARACTERS: Character[] = [
 
 export const CHARACTER_IDS = new Set(CHARACTERS.map((c) => c.id));
 
+export function guessLimit(ranked: boolean): number {
+  return ranked ? 2 : 3;
+}
+
 export function characterById(id: string | null | undefined): Character | undefined {
   if (!id) return undefined;
   return CHARACTERS.find((c) => c.id === id);

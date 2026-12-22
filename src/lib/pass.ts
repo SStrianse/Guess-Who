@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { CHARACTER_IDS, cleanName } from "./characters";
+import { CHARACTER_IDS, cleanName, guessLimit } from "./characters";
 import { sql } from "./db";
 import { recordMatch } from "./leaderboard";
 
@@ -12,6 +12,8 @@ type PassRow = {
   secret_b: string | null;
   status: string;
   ranked: boolean;
+  guesses_a: number;
+  guesses_b: number;
 };
 
 function hashToken(token: string): string {
@@ -26,7 +28,7 @@ function tokensMatch(token: string, hash: string): boolean {
 
 async function loadMatch(id: string, token: string): Promise<PassRow> {
   const rows = await sql<PassRow>(
-    "select id, token_hash, player_a, player_b, secret_a, secret_b, status, ranked from pass_matches where id = $1",
+    "select id, token_hash, player_a, player_b, secret_a, secret_b, status, ranked, guesses_a, guesses_b from pass_matches where id = $1",
     [id],
   );
   const row = rows[0];
@@ -40,7 +42,7 @@ export async function startPassMatch(
   playerA: string,
   playerB: string,
   ranked = true,
-): Promise<{ matchId: string; token: string; ranked: boolean }> {
+): Promise<{ matchId: string; token: string; ranked: boolean; guessLimit: number }> {
   const a = cleanName(playerA);
   const b = cleanName(playerB);
   if (!a || !b) throw Object.assign(new Error("Both players need names"), { status: 400 });
@@ -56,12 +58,13 @@ export async function startPassMatch(
 
   const matchId = randomUUID();
   const token = randomBytes(18).toString("hex");
+  const limit = guessLimit(ranked);
   await sql(
-    `insert into pass_matches (id, token_hash, player_a, player_b, status, ranked)
-     values ($1, $2, $3, $4, 'open', $5)`,
-    [matchId, hashToken(token), a, b, ranked],
+    `insert into pass_matches (id, token_hash, player_a, player_b, status, ranked, guesses_a, guesses_b)
+     values ($1, $2, $3, $4, 'open', $5, $6, $6)`,
+    [matchId, hashToken(token), a, b, ranked, limit],
   );
-  return { matchId, token, ranked };
+  return { matchId, token, ranked, guessLimit: limit };
 }
 
 export async function pickPassSecret(matchId: string, token: string, seat: number, characterId: string): Promise<void> {
@@ -97,7 +100,7 @@ export async function guessPass(
   token: string,
   seat: number,
   characterId: string,
-): Promise<{ winner: 0 | 1; correct: boolean }> {
+): Promise<{ winner: 0 | 1 | null; correct: boolean; finished: boolean; guessesLeft: number }> {
   if (seat !== 0 && seat !== 1) throw Object.assign(new Error("Unknown player"), { status: 400 });
   if (!CHARACTER_IDS.has(characterId)) throw Object.assign(new Error("Unknown character"), { status: 400 });
   const match = await loadMatch(matchId, token);
@@ -106,10 +109,24 @@ export async function guessPass(
   if (!match.secret_a || !match.secret_b || !opponentSecret) {
     throw Object.assign(new Error("Both players need to lock a secret person"), { status: 400 });
   }
+  const left = seat === 0 ? Number(match.guesses_a) : Number(match.guesses_b);
+  if (left <= 0) throw Object.assign(new Error("No guesses left"), { status: 400 });
   const correct = opponentSecret === characterId;
-  const winner: 0 | 1 = correct ? (seat as 0 | 1) : seat === 0 ? 1 : 0;
+  if (correct) {
+    const winner = seat as 0 | 1;
+    await finishPass(match, winner === 0 ? "a" : "b");
+    return { winner, correct: true, finished: true, guessesLeft: left };
+  }
+  const remaining = left - 1;
+  if (seat === 0) {
+    await sql("update pass_matches set guesses_a = $1 where id = $2 and status = 'open'", [remaining, matchId]);
+  } else {
+    await sql("update pass_matches set guesses_b = $1 where id = $2 and status = 'open'", [remaining, matchId]);
+  }
+  if (remaining > 0) return { winner: null, correct: false, finished: false, guessesLeft: remaining };
+  const winner: 0 | 1 = seat === 0 ? 1 : 0;
   await finishPass(match, winner === 0 ? "a" : "b");
-  return { winner, correct };
+  return { winner, correct: false, finished: true, guessesLeft: 0 };
 }
 
 export async function tiePass(matchId: string, token: string): Promise<void> {

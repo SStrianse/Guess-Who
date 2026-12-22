@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Board, SecretPeek } from "@/components/Board";
-import { CHARACTERS, ROSTER_NAMES, characterById } from "@/lib/characters";
+import { CHARACTERS, ROSTER_NAMES, characterById, guessLimit } from "@/lib/characters";
 import type { LeaderboardRow, PublicRoom } from "@/lib/types";
 
 type Screen =
@@ -26,6 +26,9 @@ type PassState = {
   winner: 0 | 1 | "tie" | null;
   recorded: boolean;
   ranked: boolean;
+  guessLimit: number;
+  guessesLeft: [number, number];
+  guessNote: string;
   matchId: string;
   matchToken: string;
 };
@@ -239,7 +242,7 @@ export function GameApp() {
   }
 
   async function startPassMatch(names: [string, string], matchRanked: boolean) {
-    const data = await api<{ matchId: string; token: string; ranked: boolean }>("/api/pass", {
+    const data = await api<{ matchId: string; token: string; ranked: boolean; guessLimit: number }>("/api/pass", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action: "start", playerA: names[0], playerB: names[1], ranked: matchRanked }),
@@ -251,7 +254,7 @@ export function GameApp() {
     if (!pass) return;
     setError("");
     try {
-      const data = await api<{ winner: 0 | 1 }>("/api/pass", {
+      const data = await api<{ winner: 0 | 1 | null; correct: boolean; finished: boolean; guessesLeft: number }>("/api/pass", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -262,8 +265,21 @@ export function GameApp() {
           characterId,
         }),
       });
-      setPass({ ...pass, winner: data.winner, recorded: true });
+      const guessesLeft: [number, number] = [...pass.guessesLeft];
+      guessesLeft[pass.turn] = data.guessesLeft;
+      const guessedName = characterById(characterId)?.name ?? "that person";
       setGuessId(null);
+      setGuessOpen(false);
+      if (!data.finished) {
+        const left = data.guessesLeft;
+        setPass({
+          ...pass,
+          guessesLeft,
+          guessNote: `Not ${guessedName}! ${left} guess${left === 1 ? "" : "es"} left`,
+        });
+        return;
+      }
+      setPass({ ...pass, guessesLeft, guessNote: "", winner: data.winner, recorded: true });
       await loadLeaders();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the guess");
@@ -408,6 +424,9 @@ export function GameApp() {
                     winner: null,
                     recorded: false,
                     ranked: started.ranked,
+                    guessLimit: started.guessLimit,
+                    guessesLeft: [started.guessLimit, started.guessLimit],
+                    guessNote: "",
                     matchId: started.matchId,
                     matchToken: started.token,
                   });
@@ -555,6 +574,9 @@ export function GameApp() {
                         winner: null,
                         recorded: false,
                         ranked: started.ranked,
+                        guessLimit: started.guessLimit,
+                        guessesLeft: [started.guessLimit, started.guessLimit],
+                        guessNote: "",
                         matchId: started.matchId,
                         matchToken: started.token,
                       });
@@ -571,9 +593,13 @@ export function GameApp() {
             </div>
           ) : (
             <>
-              <div className="row" style={{ justifyContent: "space-between" }}>
+              <div className="guess-hud">
                 <RankBadge ranked={pass.ranked} />
+                <span>Guesses left: {pass.guessesLeft[pass.turn]}/{pass.guessLimit}</span>
+                <span>{pass.names[pass.turn === 0 ? 1 : 0]}: {pass.guessesLeft[pass.turn === 0 ? 1 : 0]}/{pass.guessLimit}</span>
+                <button className="btn danger" onClick={() => setGuessOpen(true)}>Guess</button>
               </div>
+              {pass.guessNote ? <div className="warn-banner">{pass.guessNote}</div> : null}
               <SecretPeek secretId={pass.secrets[pass.turn]} hidden={!peek} />
               <div className="row">
                 <PeekButton onPeek={setPeek} />
@@ -621,42 +647,33 @@ export function GameApp() {
                   setPass({ ...pass, boards, history });
                 }}
               />
-              <div className="panel stack">
-                <h2>Guess {pass.names[pass.turn === 0 ? 1 : 0]}&apos;s person</h2>
-                <div className="name-picks">
-                  {CHARACTERS.map((character) => (
-                    <button
-                      key={character.id}
-                      className={`chip ${guessId === character.id ? "active" : ""}`}
-                      onClick={() => setGuessId(character.id)}
-                    >
-                      {character.name}
-                    </button>
-                  ))}
-                </div>
-                <div className="row">
-                  <button
-                    className="btn danger"
-                    disabled={!guessId}
-                    onClick={() => {
-                      if (guessId) finishPassGuess(guessId);
-                    }}
-                  >
-                    Final guess
-                  </button>
-                  <button className="btn secondary" onClick={() => finishPassTie()}>Call it a tie</button>
-                  <button
-                    className="btn"
-                    onClick={() => {
-                      setPeek(false);
-                      setPass({ ...pass, turn: pass.turn === 0 ? 1 : 0 });
-                      setScreen("pass-handoff");
-                    }}
-                  >
-                    End turn
-                  </button>
-                </div>
+              <div className="row">
+                <button className="btn secondary" onClick={() => finishPassTie()}>Call it a tie</button>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setPeek(false);
+                    setGuessOpen(false);
+                    setPass({ ...pass, turn: pass.turn === 0 ? 1 : 0, guessNote: "" });
+                    setScreen("pass-handoff");
+                  }}
+                >
+                  End turn
+                </button>
               </div>
+              {guessOpen && (
+                <GuessModal
+                  ranked={pass.ranked}
+                  guessId={guessId}
+                  error={error}
+                  setGuessId={setGuessId}
+                  onClose={() => setGuessOpen(false)}
+                  onConfirm={async () => {
+                    if (!guessId) return;
+                    await finishPassGuess(guessId);
+                  }}
+                />
+              )}
             </>
           )}
         </section>
@@ -824,6 +841,54 @@ function RevealPair({
   );
 }
 
+function GuessModal({
+  ranked,
+  guessId,
+  error,
+  setGuessId,
+  onClose,
+  onConfirm,
+}: {
+  ranked: boolean;
+  guessId: string | null;
+  error: string;
+  setGuessId: (value: string | null) => void;
+  onClose: () => void;
+  onConfirm: () => void | Promise<void>;
+}) {
+  const limit = guessLimit(ranked);
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-card guess-modal stack" onClick={(e) => e.stopPropagation()}>
+        <h2>Guess their person</h2>
+        <p className="muted">
+          You can guess at any time. {ranked ? "Ranked" : "Unranked"} games allow {limit} guesses. A wrong guess uses one up.
+        </p>
+        {error ? <div className="error">{error}</div> : null}
+        <div className="guess-grid">
+          {CHARACTERS.map((character) => (
+            <button
+              key={character.id}
+              type="button"
+              className={`guess-card ${guessId === character.id ? "active" : ""}`}
+              onClick={() => setGuessId(character.id)}
+            >
+              <img src={character.image} alt="" />
+              <span>{character.name}</span>
+            </button>
+          ))}
+        </div>
+        <div className="guess-actions">
+          <button className="btn danger" disabled={!guessId} onClick={() => void onConfirm()}>
+            Final Guess
+          </button>
+          <button className="btn secondary" onClick={onClose}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function RankBadge({ ranked }: { ranked: boolean }) {
   return <span className={`rank-badge ${ranked ? "ranked" : "unranked"}`}>{ranked ? "Ranked" : "Unranked"}</span>;
 }
@@ -954,13 +1019,23 @@ function OnlineGame({
         <div className="play-layout">
           <div className="stack">
             <SecretPeek secretId={room.you.secretId} hidden={!peek} />
-            <div className="row">
+            <div className="guess-hud">
               <PeekButton onPeek={setPeek} />
               <button className="btn secondary" onClick={() => act("undo")} disabled={!room.you.canUndo}>Undo</button>
               <button className="btn secondary" onClick={() => act("reset")}>Reset board</button>
               <button className="btn secondary" onClick={() => act("endTurn")}>End turn</button>
+              <span>Guesses left: {room.you.guessesLeft}/{room.you.guessLimit}</span>
+              {room.opponent ? <span>{room.opponent.name}: {room.opponent.guessesLeft}/{room.you.guessLimit}</span> : null}
               <button className="btn danger" onClick={() => setGuessOpen(true)}>Guess</button>
             </div>
+            {room.lastGuess && !room.lastGuess.correct ? (
+              <div className="warn-banner">
+                Not {characterById(room.lastGuess.characterId)?.name}!{" "}
+                {room.lastGuess.byId === room.you.id
+                  ? `${room.you.guessesLeft} guess${room.you.guessesLeft === 1 ? "" : "es"} left`
+                  : `${room.opponent?.name ?? "Opponent"} has ${room.opponent?.guessesLeft ?? 0} left`}
+              </div>
+            ) : null}
             <Board
               title={`${room.you.name}'s board`}
               subtitle="Tap a card to flip it down or back up."
@@ -1051,42 +1126,20 @@ function OnlineGame({
       )}
 
       {guessOpen && (
-        <div className="modal-backdrop" onClick={() => setGuessOpen(false)}>
-          <div className="modal-card stack" onClick={(e) => e.stopPropagation()}>
-            <h2>Guess their person</h2>
-            <p className="muted">You can guess at any time. A wrong guess loses the game.</p>
-            {error ? <div className="error">{error}</div> : null}
-            <div className="guess-grid">
-              {CHARACTERS.map((character) => (
-                <button
-                  key={character.id}
-                  type="button"
-                  className={`guess-card ${guessId === character.id ? "active" : ""}`}
-                  onClick={() => setGuessId(character.id)}
-                >
-                  <img src={character.image} alt="" />
-                  <span>{character.name}</span>
-                </button>
-              ))}
-            </div>
-            <div className="row">
-              <button
-                className="btn danger"
-                disabled={!guessId}
-                onClick={async () => {
-                  if (!guessId) return;
-                  const ok = await act("guess", { characterId: guessId });
-                  if (!ok) return;
-                  setGuessOpen(false);
-                  setGuessId(null);
-                }}
-              >
-                Final Guess
-              </button>
-              <button className="btn secondary" onClick={() => setGuessOpen(false)}>Cancel</button>
-            </div>
-          </div>
-        </div>
+        <GuessModal
+          ranked={room.ranked}
+          guessId={guessId}
+          error={error}
+          setGuessId={setGuessId}
+          onClose={() => setGuessOpen(false)}
+          onConfirm={async () => {
+            if (!guessId) return;
+            const ok = await act("guess", { characterId: guessId });
+            if (!ok) return;
+            setGuessOpen(false);
+            setGuessId(null);
+          }}
+        />
       )}
     </section>
   );
