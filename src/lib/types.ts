@@ -24,6 +24,7 @@ export type RoomState = {
   code: string;
   status: RoomStatus;
   gameId: string;
+  ranked: boolean;
   players: PlayerRecord[];
   qa: QaEntry[];
   turnPlayerId: string | null;
@@ -48,6 +49,7 @@ export type PublicPlayer = {
 export type PublicRoom = {
   code: string;
   status: RoomStatus;
+  ranked: boolean;
   version: number;
   you: {
     id: string;

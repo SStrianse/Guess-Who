@@ -48,6 +48,7 @@ export function publicRoom(state: RoomState, you: PlayerRecord, version: number)
   return {
     code: state.code,
     status: state.status,
+    ranked: state.ranked !== false,
     version,
     you: {
       id: you.id,
@@ -123,7 +124,7 @@ async function mutateRoom(
   throw Object.assign(new Error("Room is busy, try again"), { status: 409 });
 }
 
-export async function createRoom(name: string): Promise<{ token: string; room: PublicRoom }> {
+export async function createRoom(name: string, ranked = true): Promise<{ token: string; room: PublicRoom }> {
   const cleaned = cleanName(name);
   if (!cleaned) throw Object.assign(new Error("Pick a name"), { status: 400 });
 
@@ -140,6 +141,7 @@ export async function createRoom(name: string): Promise<{ token: string; room: P
       code,
       status: "lobby",
       gameId: newGameId(),
+      ranked,
       players: [host],
       qa: [],
       turnPlayerId: null,
@@ -221,6 +223,10 @@ function maybeStart(state: RoomState) {
 async function finishIfNeeded(state: RoomState) {
   if (state.status !== "finished" || state.leaderboardApplied) return;
   if (state.players.length < 2) return;
+  if (state.ranked === false) {
+    state.leaderboardApplied = true;
+    return;
+  }
   const [a, b] = state.players;
   let outcome: "a" | "b" | "tie" = "tie";
   if (state.outcome === "win" && state.winnerId === a.id) outcome = "a";

@@ -493,6 +493,28 @@ th { background: #ffe9a8; }
   border-radius: 12px;
 }
 
+.rank-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-weight: 900;
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+}
+
+.rank-badge.ranked {
+  background: #ffe27a;
+  color: #7a5410;
+  border: 2px solid #e0b42a;
+}
+
+.rank-badge.unranked {
+  background: #d9e7fb;
+  color: #123e86;
+  border: 2px solid #1f5fbf;
+}
+
 .muted { color: #5d5346; }
 
 .error {

@@ -11,6 +11,7 @@ type PassRow = {
   secret_a: string | null;
   secret_b: string | null;
   status: string;
+  ranked: boolean;
 };
 
 function hashToken(token: string): string {
@@ -25,7 +26,7 @@ function tokensMatch(token: string, hash: string): boolean {
 
 async function loadMatch(id: string, token: string): Promise<PassRow> {
   const rows = await sql<PassRow>(
-    "select id, token_hash, player_a, player_b, secret_a, secret_b, status from pass_matches where id = $1",
+    "select id, token_hash, player_a, player_b, secret_a, secret_b, status, ranked from pass_matches where id = $1",
     [id],
   );
   const row = rows[0];
@@ -35,7 +36,11 @@ async function loadMatch(id: string, token: string): Promise<PassRow> {
   return row;
 }
 
-export async function startPassMatch(playerA: string, playerB: string): Promise<{ matchId: string; token: string }> {
+export async function startPassMatch(
+  playerA: string,
+  playerB: string,
+  ranked = true,
+): Promise<{ matchId: string; token: string; ranked: boolean }> {
   const a = cleanName(playerA);
   const b = cleanName(playerB);
   if (!a || !b) throw Object.assign(new Error("Both players need names"), { status: 400 });
@@ -52,11 +57,11 @@ export async function startPassMatch(playerA: string, playerB: string): Promise<
   const matchId = randomUUID();
   const token = randomBytes(18).toString("hex");
   await sql(
-    `insert into pass_matches (id, token_hash, player_a, player_b, status)
-     values ($1, $2, $3, $4, 'open')`,
-    [matchId, hashToken(token), a, b],
+    `insert into pass_matches (id, token_hash, player_a, player_b, status, ranked)
+     values ($1, $2, $3, $4, 'open', $5)`,
+    [matchId, hashToken(token), a, b, ranked],
   );
-  return { matchId, token };
+  return { matchId, token, ranked };
 }
 
 export async function pickPassSecret(matchId: string, token: string, seat: number, characterId: string): Promise<void> {
@@ -77,6 +82,7 @@ async function finishPass(match: PassRow, outcome: "a" | "b" | "tie"): Promise<v
     [match.id],
   );
   if (!updated[0]) return;
+  if (match.ranked === false) return;
   await recordMatch({
     gameId: match.id,
     mode: "pass",

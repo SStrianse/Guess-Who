@@ -15,12 +15,13 @@ export async function POST(request: Request) {
       characterId?: string;
       playerA?: string;
       playerB?: string;
+      ranked?: boolean;
     };
     const action = String(body.action ?? "");
 
     if (action === "start") {
       await takeLimit(`pass:${clientKey(request)}`, 20, 10);
-      const started = await startPassMatch(String(body.playerA ?? ""), String(body.playerB ?? ""));
+      const started = await startPassMatch(String(body.playerA ?? ""), String(body.playerB ?? ""), body.ranked !== false);
       return json(started);
     }
 
