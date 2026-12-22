@@ -272,11 +272,14 @@ export function GameApp() {
       setGuessOpen(false);
       if (!data.finished) {
         const left = data.guessesLeft;
+        setPeek(false);
         setPass({
           ...pass,
           guessesLeft,
           guessNote: `Not ${guessedName}! ${left} guess${left === 1 ? "" : "es"} left`,
+          turn: pass.turn === 0 ? 1 : 0,
         });
+        setScreen("pass-handoff");
         return;
       }
       setPass({ ...pass, guessesLeft, guessNote: "", winner: data.winner, recorded: true });
@@ -309,7 +312,7 @@ export function GameApp() {
       <header className="topbar">
         <button className="brand" onClick={goHome} style={{ background: "none", border: 0, padding: 0 }}>
           <img src="/guess-who-logo.webp" alt="Guess WHO?" />
-          <small>Created by Sean · Idea credits to Vishy</small>
+          <small>Idea by Vishy</small>
         </button>
         <div className="top-actions">
           <button className="btn ghost" onClick={() => setRulesOpen(true)}>House Rules</button>
@@ -520,6 +523,7 @@ export function GameApp() {
           <div className="panel stack">
             <RankBadge ranked={pass.ranked} />
             <h2>Pass the device</h2>
+            {pass.guessNote ? <div className="warn-banner">{pass.guessNote}</div> : null}
             <p>
               Hand it to <strong>{pass.picking === 1 && !pass.secrets[1] ? pass.names[1] : pass.names[pass.turn]}</strong>.
               No peeking.
@@ -721,14 +725,14 @@ export function GameApp() {
       )}
 
       <footer className="footer">
-        Created by Sean · Idea credits to Vishy · If you mess up the board or forget to reset it, you will get eviscerated.
+        Idea by Vishy · If you mess up the board or forget to reset it, you will get eviscerated.
       </footer>
 
       {rulesOpen && (
         <div className="modal-backdrop" onClick={() => setRulesOpen(false)}>
           <div className="modal-card stack" onClick={(e) => e.stopPropagation()}>
             <h2>House Rules</h2>
-            <p><strong>Created by Sean · Idea credits to Vishy.</strong></p>
+            <p><strong>Idea by Vishy.</strong></p>
             <p>Best Question: Do they Smell? Answer: Yes they do (the person has Evan)</p>
             <p>EVAN YOU SMELLLLLLLLL</p>
             <p>IF YOU GAME GETS MESSED UP IT DOESN&apos;T COUNT AS A WIN TIE OR LOSS</p>

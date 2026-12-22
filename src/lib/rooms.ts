@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { CHARACTER_IDS, CHARACTERS, cleanName, guessLimit } from "./characters";
+import { CHARACTER_IDS, CHARACTERS, characterById, cleanName, guessLimit } from "./characters";
 import { sql } from "./db";
 import { recordMatch } from "./leaderboard";
 import type { PlayerRecord, PublicRoom, RoomState } from "./types";
@@ -368,7 +368,20 @@ export async function act(
         return;
       }
       you.guessesLeft = left - 1;
-      if (you.guessesLeft > 0) return;
+      if (you.guessesLeft > 0) {
+        if (opponent) state.turnPlayerId = opponent.id;
+        const guessed = characterById(characterId)?.name ?? "that person";
+        const remaining = you.guessesLeft;
+        state.qa.push({
+          id: randomUUID(),
+          fromId: you.id,
+          fromName: you.name,
+          text: `Guessed ${guessed} — wrong. ${remaining} guess${remaining === 1 ? "" : "es"} left.`,
+          answer: "no",
+          createdAt: Date.now(),
+        });
+        return;
+      }
       state.status = "finished";
       state.outcome = "win";
       state.winnerId = opponent.id;
