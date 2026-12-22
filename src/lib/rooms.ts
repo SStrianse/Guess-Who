@@ -2,7 +2,10 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { CHARACTER_IDS, CHARACTERS, characterById, cleanName, guessLimit } from "./characters";
 import { sql } from "./db";
 import { recordMatch } from "./leaderboard";
-import type { PlayerRecord, PublicRoom, RoomState } from "./types";
+import type { JoinRequest, OpenRoom, PlayerRecord, PublicRoom, RoomState } from "./types";
+
+const HOST_FRESH_MS = 25000;
+const REQUEST_TTL_MS = 3 * 60 * 1000;
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
 type RoomRow = { code: string; state: RoomState; version: number };
@@ -103,7 +106,42 @@ export function publicRoom(state: RoomState, you: PlayerRecord, version: number)
           opponent: opponent?.secretId ?? null,
         }
       : null,
+    joinRequests:
+      state.players[0]?.id === you.id && state.players.length === 1
+        ? pendingRequests(state).map((request) => ({ id: request.id, name: request.name }))
+        : [],
   };
+}
+
+function requestsOf(state: RoomState): JoinRequest[] {
+  state.joinRequests ??= [];
+  return state.joinRequests;
+}
+
+function pendingRequests(state: RoomState): JoinRequest[] {
+  const cutoff = Date.now() - REQUEST_TTL_MS;
+  return requestsOf(state).filter((request) => request.status === "pending" && request.createdAt >= cutoff);
+}
+
+function declineOpenRequests(state: RoomState, exceptId?: string) {
+  for (const request of requestsOf(state)) {
+    if (request.id === exceptId) continue;
+    if (request.status === "pending" || (request.status === "accepted" && !request.playerToken)) {
+      request.status = "declined";
+    }
+  }
+}
+
+function roomIsOpen(state: RoomState): boolean {
+  const host = state.players[0];
+  const claimed = (state.joinRequests ?? []).some((request) => request.status === "accepted" && !request.playerToken);
+  return (
+    state.status === "lobby" &&
+    state.players.length === 1 &&
+    Boolean(host) &&
+    !claimed &&
+    Date.now() - host.lastSeen < HOST_FRESH_MS
+  );
 }
 
 async function loadRoom(code: string): Promise<RoomRow | null> {
@@ -165,6 +203,8 @@ export async function createRoom(name: string, ranked = true): Promise<{ token: 
       gameId: newGameId(),
       ranked,
       players: [host],
+      lobbyId: randomUUID(),
+      joinRequests: [],
       qa: [],
       turnPlayerId: null,
       firstPlayerId: null,
@@ -207,10 +247,146 @@ export async function joinRoom(
     }
     const guest = emptyPlayer(cleaned);
     room.state.players.push(guest);
+    declineOpenRequests(room.state);
     const version = await saveRoom(code, room.state, room.version);
     if (version != null) return { token: guest.token, room: publicRoom(room.state, guest, version) };
   }
   throw Object.assign(new Error("Room is busy, try again"), { status: 409 });
+}
+
+async function loadRooms(): Promise<RoomRow[]> {
+  const rows = await sql<RoomRow>("select code, state, version from rooms");
+  return rows.map((row) => ({
+    code: row.code,
+    version: Number(row.version),
+    state: typeof row.state === "string" ? (JSON.parse(row.state) as RoomState) : row.state,
+  }));
+}
+
+async function findRoomByLobbyId(lobbyId: string): Promise<RoomRow | null> {
+  const rooms = await loadRooms();
+  return rooms.find((room) => room.state.lobbyId === lobbyId) ?? null;
+}
+
+export async function listOpenRooms(): Promise<OpenRoom[]> {
+  const rooms = await loadRooms();
+  const open: OpenRoom[] = [];
+  for (const room of rooms) {
+    if (!roomIsOpen(room.state)) continue;
+    if (!room.state.lobbyId) {
+      room.state.lobbyId = randomUUID();
+      const version = await saveRoom(room.code, room.state, room.version);
+      if (version == null) continue;
+    }
+    open.push({
+      lobbyId: room.state.lobbyId,
+      hostName: room.state.players[0].name,
+      ranked: room.state.ranked !== false,
+    });
+  }
+  return open.sort((a, b) => a.hostName.localeCompare(b.hostName));
+}
+
+export async function requestJoin(
+  lobbyId: string,
+  name: string,
+): Promise<{ requestId: string; requestToken: string; hostName: string }> {
+  const cleaned = cleanName(name);
+  if (!lobbyId.trim()) throw Object.assign(new Error("Pick a room"), { status: 400 });
+  if (!cleaned) throw Object.assign(new Error("Pick a name"), { status: 400 });
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const room = await findRoomByLobbyId(lobbyId.trim());
+    if (!room || !roomIsOpen(room.state)) {
+      throw Object.assign(new Error("That room is no longer open"), { status: 409 });
+    }
+    const pending = pendingRequests(room.state);
+    if (pending.length >= 8) {
+      throw Object.assign(new Error("That room already has several join requests"), { status: 429 });
+    }
+    const request: JoinRequest = {
+      id: randomUUID(),
+      token: randomBytes(18).toString("hex"),
+      name: cleaned,
+      status: "pending",
+      createdAt: Date.now(),
+    };
+    requestsOf(room.state).push(request);
+    const version = await saveRoom(room.code, room.state, room.version);
+    if (version != null) {
+      return { requestId: request.id, requestToken: request.token, hostName: room.state.players[0].name };
+    }
+  }
+  throw Object.assign(new Error("Room is busy, try again"), { status: 409 });
+}
+
+export async function readJoinRequest(
+  lobbyId: string,
+  requestId: string,
+  requestToken: string,
+): Promise<
+  | { status: "pending"; hostName: string }
+  | { status: "declined" }
+  | { status: "accepted"; token: string; room: PublicRoom }
+> {
+  if (!lobbyId.trim() || !requestId.trim() || !requestToken.trim()) {
+    throw Object.assign(new Error("Join request not found"), { status: 404 });
+  }
+
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const room = await findRoomByLobbyId(lobbyId.trim());
+    if (!room) throw Object.assign(new Error("That room is no longer open"), { status: 404 });
+    const request = requestsOf(room.state).find((entry) => entry.id === requestId && entry.token === requestToken);
+    if (!request) throw Object.assign(new Error("Join request not found"), { status: 404 });
+
+    if (request.status === "declined" || (request.status === "pending" && Date.now() - request.createdAt >= REQUEST_TTL_MS)) {
+      if (request.status === "pending") {
+        request.status = "declined";
+        const version = await saveRoom(room.code, room.state, room.version);
+        if (version == null) continue;
+      }
+      return { status: "declined" };
+    }
+
+    if (request.status === "pending") {
+      return { status: "pending", hostName: room.state.players[0]?.name ?? "the host" };
+    }
+
+    if (request.playerToken) {
+      const seated = room.state.players.find((player) => player.token === request.playerToken);
+      if (!seated) return { status: "declined" };
+      return { status: "accepted", token: seated.token, room: publicRoom(room.state, seated, room.version) };
+    }
+
+    if (room.state.players.length >= 2 || room.state.status !== "lobby") {
+      request.status = "declined";
+      const version = await saveRoom(room.code, room.state, room.version);
+      if (version == null) continue;
+      return { status: "declined" };
+    }
+
+    const guest = emptyPlayer(request.name);
+    room.state.players.push(guest);
+    request.playerToken = guest.token;
+    declineOpenRequests(room.state, request.id);
+    const version = await saveRoom(room.code, room.state, room.version);
+    if (version != null) {
+      return { status: "accepted", token: guest.token, room: publicRoom(room.state, guest, version) };
+    }
+  }
+  throw Object.assign(new Error("Room is busy, try again"), { status: 409 });
+}
+
+export async function cancelJoinRequest(lobbyId: string, requestId: string, requestToken: string): Promise<void> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const room = await findRoomByLobbyId(lobbyId.trim());
+    if (!room) return;
+    const request = requestsOf(room.state).find((entry) => entry.id === requestId && entry.token === requestToken);
+    if (!request || request.playerToken) return;
+    request.status = "declined";
+    const version = await saveRoom(room.code, room.state, room.version);
+    if (version != null) return;
+  }
 }
 
 export async function getRoom(codeRaw: string, token: string): Promise<PublicRoom> {
@@ -282,6 +458,25 @@ export async function act(
   const code = codeRaw.trim().toUpperCase();
   const result = await mutateRoom(code, token, async (state, you) => {
     const opponent = state.players.find((p) => p.id !== you.id);
+
+    if (action === "acceptJoin" || action === "declineJoin") {
+      if (state.players[0]?.id !== you.id) {
+        throw Object.assign(new Error("Only the host can answer join requests"), { status: 403 });
+      }
+      if (state.players.length !== 1 || state.status !== "lobby") {
+        throw Object.assign(new Error("That room is no longer open"), { status: 409 });
+      }
+      const requestId = String(payload.requestId ?? "");
+      const request = pendingRequests(state).find((entry) => entry.id === requestId);
+      if (!request) throw Object.assign(new Error("Join request not found"), { status: 404 });
+      if (action === "declineJoin") {
+        request.status = "declined";
+        return;
+      }
+      request.status = "accepted";
+      declineOpenRequests(state, request.id);
+      return;
+    }
 
     if (action === "pick") {
       if (state.status === "finished") throw Object.assign(new Error("Start a rematch first"), { status: 400 });

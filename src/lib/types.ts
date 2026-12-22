@@ -1,5 +1,16 @@
 export type RoomStatus = "lobby" | "playing" | "finished";
 
+export type JoinRequestStatus = "pending" | "accepted" | "declined";
+
+export type JoinRequest = {
+  id: string;
+  token: string;
+  name: string;
+  status: JoinRequestStatus;
+  createdAt: number;
+  playerToken?: string;
+};
+
 export type QaEntry = {
   id: string;
   fromId: string;
@@ -28,6 +39,8 @@ export type RoomState = {
   gameId: string;
   ranked: boolean;
   players: PlayerRecord[];
+  lobbyId?: string;
+  joinRequests?: JoinRequest[];
   qa: QaEntry[];
   turnPlayerId: string | null;
   firstPlayerId: string | null;
@@ -79,6 +92,13 @@ export type PublicRoom = {
   tieProposedBy: string | null;
   rematchVotes: string[];
   reveal: { you: string | null; opponent: string | null } | null;
+  joinRequests: { id: string; name: string }[];
+};
+
+export type OpenRoom = {
+  lobbyId: string;
+  hostName: string;
+  ranked: boolean;
 };
 
 export type LeaderboardRow = {

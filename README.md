@@ -2,7 +2,7 @@
 
 Class Guess WHO? board game. SenStudio · Credit to Vishy for the idea.
 
-Play online with a 4-letter room code, pass one device, or flip cards solo on the freeboard. Ranked games update the Live Leaderboard. Unranked games do not. The original slide records stay on the Original Slides Archive tab. Everyone in the lobby can use the public lobby chat.
+Play online by creating a room or requesting to join an open room from the join lobby, pass one device, or flip cards solo on the freeboard. A 4-letter code still joins a room directly. Ranked games update the Live Leaderboard. Unranked games do not. The original slide records stay on the Original Slides Archive tab. Everyone in the lobby can use the public lobby chat. The Online sidebar shows who is on the site right now.
 
 ## Local
 

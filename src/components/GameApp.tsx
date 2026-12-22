@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Board, SecretPeek } from "@/components/Board";
 import { CHARACTERS, ROSTER_NAMES, characterById, guessLimit } from "@/lib/characters";
-import type { LeaderboardRow, PublicRoom } from "@/lib/types";
+import type { LeaderboardRow, OpenRoom, PublicRoom } from "@/lib/types";
 
 type ChatMessage = {
   id: string;
@@ -64,6 +64,13 @@ export function GameApp() {
   const [screen, setScreen] = useState<Screen>("home");
   const [name, setName] = useState("");
   const [joinCode, setJoinCode] = useState("");
+  const [openRooms, setOpenRooms] = useState<OpenRoom[]>([]);
+  const [joinWait, setJoinWait] = useState<{
+    lobbyId: string;
+    requestId: string;
+    requestToken: string;
+    hostName: string;
+  } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -88,11 +95,12 @@ export function GameApp() {
   const [freeBoard, setFreeBoard] = useState<string[]>([]);
   const [freeHistory, setFreeHistory] = useState<string[][]>([]);
   const [freePeek, setFreePeek] = useState(false);
-  const [chatName, setChatName] = useState("");
   const [chatText, setChatText] = useState("");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatError, setChatError] = useState("");
   const chatLogRef = useRef<HTMLDivElement | null>(null);
+  const [onlinePlayers, setOnlinePlayers] = useState<string[]>([]);
+  const presenceIdRef = useRef("");
 
   const loadLeaders = useCallback(async () => {
     const data = await api<{ live: LeaderboardRow[]; archive: LeaderboardRow[] }>("/api/leaderboard");
@@ -106,9 +114,32 @@ export function GameApp() {
   }, []);
 
   useEffect(() => {
-    const saved = localStorage.getItem("guesswho:chat-name");
-    if (saved) setChatName(saved);
+    const saved = localStorage.getItem("guesswho:player-name") || localStorage.getItem("guesswho:chat-name");
+    if (saved) setName(saved);
+    const existing = localStorage.getItem("guesswho:presence-id");
+    const id = existing && /^[A-Za-z0-9_-]{8,64}$/.test(existing) ? existing : crypto.randomUUID();
+    localStorage.setItem("guesswho:presence-id", id);
+    presenceIdRef.current = id;
   }, []);
+
+  useEffect(() => {
+    const onlineName = (room?.you.name || name).trim();
+    const beat = () => {
+      const id = presenceIdRef.current;
+      if (!id) return;
+      const request = onlineName
+        ? api<{ players: { name: string }[] }>("/api/presence", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ id, name: onlineName }),
+          })
+        : api<{ players: { name: string }[] }>("/api/presence");
+      request.then((data) => setOnlinePlayers(data.players.map((player) => player.name))).catch(() => undefined);
+    };
+    beat();
+    const timer = window.setInterval(beat, 4000);
+    return () => window.clearInterval(timer);
+  }, [room?.you.name, name]);
 
   useEffect(() => {
     if (screen !== "home" && screen !== "create" && screen !== "join") return;
@@ -149,6 +180,50 @@ export function GameApp() {
       }
     }
   }, [loadLeaders]);
+
+  useEffect(() => {
+    if (screen !== "join" || joinWait) return;
+    const loadRooms = () => {
+      api<{ rooms: OpenRoom[] }>("/api/rooms/lobby")
+        .then((data) => setOpenRooms(data.rooms))
+        .catch(() => undefined);
+    };
+    loadRooms();
+    const id = window.setInterval(loadRooms, 1500);
+    return () => window.clearInterval(id);
+  }, [screen, joinWait]);
+
+  useEffect(() => {
+    if (!joinWait) return;
+    const id = window.setInterval(() => {
+      api<
+        | { status: "pending"; hostName: string }
+        | { status: "declined" }
+        | { status: "accepted"; token: string; room: PublicRoom }
+      >(`/api/rooms/lobby?lobbyId=${encodeURIComponent(joinWait.lobbyId)}&requestId=${encodeURIComponent(joinWait.requestId)}`, {
+        headers: { "x-player-token": joinWait.requestToken },
+      })
+        .then((data) => {
+          if (data.status === "pending") return;
+          if (data.status === "declined") {
+            setJoinWait(null);
+            setError("The host declined that join request.");
+            return;
+          }
+          sessionStorage.setItem(sessionKey(data.room.code), JSON.stringify({ token: data.token }));
+          setToken(data.token);
+          setRoom(data.room);
+          setJoinWait(null);
+          setScreen("online");
+          window.history.replaceState(null, "", `?room=${data.room.code}`);
+        })
+        .catch((err) => {
+          setJoinWait(null);
+          setError(err instanceof Error ? err.message : "That join request ended.");
+        });
+    }, 800);
+    return () => window.clearInterval(id);
+  }, [joinWait]);
 
   useEffect(() => {
     if (screen !== "online" || !room?.code || !token) return;
@@ -205,6 +280,39 @@ export function GameApp() {
     }
   }
 
+  async function requestJoin(lobbyId: string) {
+    setBusy(true);
+    setError("");
+    try {
+      const data = await api<{ requestId: string; requestToken: string; hostName: string }>("/api/rooms/lobby", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ lobbyId, name }),
+      });
+      setJoinWait({
+        lobbyId,
+        requestId: data.requestId,
+        requestToken: data.requestToken,
+        hostName: data.hostName,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not request that room");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function cancelJoin() {
+    if (!joinWait) return;
+    const waiting = joinWait;
+    setJoinWait(null);
+    await api("/api/rooms/lobby", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-player-token": waiting.requestToken },
+      body: JSON.stringify({ cancel: true, lobbyId: waiting.lobbyId, requestId: waiting.requestId }),
+    }).catch(() => undefined);
+  }
+
   async function joinRoom() {
     setBusy(true);
     setError("");
@@ -244,8 +352,15 @@ export function GameApp() {
     }
   }
 
+  function chooseName(value: string) {
+    setName(value);
+    const cleaned = value.replace(/\s+/g, " ").trim().slice(0, 24);
+    if (cleaned) localStorage.setItem("guesswho:player-name", cleaned);
+    else localStorage.removeItem("guesswho:player-name");
+  }
+
   async function sendChat() {
-    const sender = (chatName || name).trim();
+    const sender = name.trim();
     setChatError("");
     try {
       await api("/api/chat", {
@@ -253,8 +368,7 @@ export function GameApp() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name: sender, text: chatText }),
       });
-      localStorage.setItem("guesswho:chat-name", sender);
-      setChatName(sender);
+      localStorage.setItem("guesswho:player-name", sender);
       setChatText("");
       await loadChat();
     } catch (err) {
@@ -263,6 +377,7 @@ export function GameApp() {
   }
 
   function goHome() {
+    if (joinWait) void cancelJoin();
     setScreen("home");
     setRoom(null);
     setToken("");
@@ -401,6 +516,9 @@ export function GameApp() {
         </div>
       </header>
 
+      <div className="app-body">
+      <div className="app-main">
+
       {screen === "home" && (
         <section className="hero">
           <h1>Class board is open.</h1>
@@ -408,6 +526,11 @@ export function GameApp() {
             Thirty faces, one secret person, and a live leaderboard that updates as soon as a game finishes.
             Play online, pass one laptop, or flip cards solo while you talk it out.
           </p>
+          <div className="panel stack lobby-name">
+            <h2>Your name</h2>
+            <p className="muted">Pick your name so everyone in the lobby can see who you are.</p>
+            <NamePicker name={name} setName={chooseName} />
+          </div>
           <div className="mode-grid">
             <button className="mode-card red" onClick={() => { setError(""); setScreen("create"); }}>
               <strong>Create room</strong>
@@ -415,7 +538,7 @@ export function GameApp() {
             </button>
             <button className="mode-card blue" onClick={() => { setError(""); setScreen("join"); }}>
               <strong>Join room</strong>
-              Type the code, pick your name, and sit down at the other board.
+              See open rooms and request to join, or enter a code you were given.
             </button>
             <button className="mode-card gold" onClick={() => { setError(""); setScreen("pass-setup"); }}>
               <strong>Pass & Play</strong>
@@ -427,8 +550,7 @@ export function GameApp() {
             </button>
           </div>
           <LobbyChat
-            name={chatName}
-            setName={setChatName}
+            name={name}
             text={chatText}
             setText={setChatText}
             messages={chatMessages}
@@ -442,29 +564,61 @@ export function GameApp() {
       {(screen === "create" || screen === "join") && (
         <section className="panel stack">
           <h2>{screen === "create" ? "Create a room" : "Join a room"}</h2>
-          {screen === "join" && (
-            <input
-              className="field"
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value.toUpperCase().slice(0, 4))}
-              placeholder="Room code"
-              autoCapitalize="characters"
-            />
-          )}
-          <NamePicker name={name} setName={setName} />
+          <NamePicker name={name} setName={chooseName} />
           {screen === "create" ? <RankPicker ranked={ranked} setRanked={setRanked} /> : (
-            <p className="muted">The host picks Ranked or Unranked. You will see which one in the lobby.</p>
+            <p className="muted">Open rooms are listed here. The host has to accept your request before you sit down.</p>
           )}
+          {screen === "join" && joinWait ? (
+            <div className="info-banner">
+              Waiting for {joinWait.hostName} to accept your request.
+              <div className="row">
+                <button className="btn secondary" onClick={() => void cancelJoin()}>Cancel request</button>
+              </div>
+            </div>
+          ) : null}
+          {screen === "join" && !joinWait ? (
+            <div className="room-list">
+              <h3>Open rooms</h3>
+              {openRooms.length === 0 ? <p className="muted">No rooms are waiting right now.</p> : null}
+              {openRooms.map((openRoom) => (
+                <div className="room-row" key={openRoom.lobbyId}>
+                  <div>
+                    <strong>{openRoom.hostName}</strong>
+                    <div className="muted">Waiting for an opponent</div>
+                  </div>
+                  <RankBadge ranked={openRoom.ranked} />
+                  <button className="btn" disabled={busy || !name.trim()} onClick={() => void requestJoin(openRoom.lobbyId)}>
+                    Request
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {screen === "join" && !joinWait ? (
+            <div className="stack">
+              <input
+                className="field"
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value.toUpperCase().slice(0, 4))}
+                placeholder="Room code"
+                autoCapitalize="characters"
+              />
+              <p className="muted">Have a code or link? Enter the code to join that room directly.</p>
+            </div>
+          ) : null}
           {error ? <div className="error">{error}</div> : null}
           <div className="row">
-            <button className="btn" disabled={busy || !name.trim()} onClick={screen === "create" ? createRoom : joinRoom}>
-              {screen === "create" ? "Open the room" : "Join"}
-            </button>
+            {screen === "create" ? (
+              <button className="btn" disabled={busy || !name.trim()} onClick={createRoom}>Open the room</button>
+            ) : (
+              <button className="btn" disabled={busy || !name.trim() || joinCode.trim().length !== 4 || Boolean(joinWait)} onClick={joinRoom}>
+                Join with code
+              </button>
+            )}
             <button className="btn secondary" onClick={goHome}>Back</button>
           </div>
           <LobbyChat
-            name={chatName || name}
-            setName={setChatName}
+            name={name}
             text={chatText}
             setText={setChatText}
             messages={chatMessages}
@@ -890,6 +1044,18 @@ export function GameApp() {
         </section>
       )}
 
+      </div>
+      <aside className="online-sidebar">
+        <h2>Online</h2>
+        <p className="muted">{onlinePlayers.length === 0 ? "Nobody is online yet." : `${onlinePlayers.length} here now`}</p>
+        <ul>
+          {onlinePlayers.map((player, index) => (
+            <li key={`${player}-${index}`}>{player}</li>
+          ))}
+        </ul>
+      </aside>
+      </div>
+
       <footer className="footer">
         SenStudio · Credit to Vishy for the idea · If you mess up the board or forget to reset it, you will get eviscerated.
       </footer>
@@ -1061,7 +1227,6 @@ function GuessModal({
 
 function LobbyChat({
   name,
-  setName,
   text,
   setText,
   messages,
@@ -1070,7 +1235,6 @@ function LobbyChat({
   onSend,
 }: {
   name: string;
-  setName: (value: string) => void;
   text: string;
   setText: (value: string) => void;
   messages: ChatMessage[];
@@ -1081,7 +1245,7 @@ function LobbyChat({
   return (
     <div className="lobby-chat">
       <h2>Lobby chat</h2>
-      <p className="muted">Everyone in the lobby can see this chat.</p>
+      <p className="muted">{name.trim() ? `Everyone in the lobby can see this chat. You are ${name.trim()}.` : "Pick your name above to chat and show up as online."}</p>
       <div className="chat-log" ref={logRef}>
         {messages.length === 0 ? <div className="muted">No messages yet. Say hi.</div> : null}
         {messages.map((message) => (
@@ -1099,14 +1263,6 @@ function LobbyChat({
           void onSend();
         }}
       >
-        <input
-          className="field"
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="Your name"
-          maxLength={24}
-          aria-label="Chat name"
-        />
         <input
           className="field"
           value={text}
@@ -1213,7 +1369,19 @@ function OnlineGame({
           </div>
         </div>
         {error ? <div className="error">{error}</div> : null}
-        {!room.opponent && <div className="info-banner">Share the code {room.code} or the copied link.</div>}
+        {!room.opponent && <div className="info-banner">Share the code {room.code} or the copied link. Players in the join lobby can also request to join.</div>}
+        {!room.opponent && room.joinRequests.length > 0 && (
+          <div className="stack">
+            <h3>Join requests</h3>
+            {room.joinRequests.map((request) => (
+              <div className="room-row" key={request.id}>
+                <strong>{request.name}</strong>
+                <button className="btn" onClick={() => act("acceptJoin", { requestId: request.id })}>Accept</button>
+                <button className="btn secondary" onClick={() => act("declineJoin", { requestId: request.id })}>Decline</button>
+              </div>
+            ))}
+          </div>
+        )}
         {room.status === "playing" && room.redemption && (
           <div className="info-banner">
             {room.you.goesFirst ? "You" : room.opponent?.name ?? "Player 1"} guessed correctly.{" "}
