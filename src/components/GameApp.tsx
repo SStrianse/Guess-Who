@@ -29,6 +29,8 @@ type PassState = {
   guessLimit: number;
   guessesLeft: [number, number];
   guessNote: string;
+  guessLocked: [boolean, boolean];
+  redemption: boolean;
   matchId: string;
   matchToken: string;
 };
@@ -254,7 +256,13 @@ export function GameApp() {
     if (!pass) return;
     setError("");
     try {
-      const data = await api<{ winner: 0 | 1 | null; correct: boolean; finished: boolean; guessesLeft: number }>("/api/pass", {
+      const data = await api<{
+        winner: 0 | 1 | "tie" | null;
+        correct: boolean;
+        finished: boolean;
+        guessesLeft: number;
+        redemption: boolean;
+      }>("/api/pass", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -270,19 +278,37 @@ export function GameApp() {
       const guessedName = characterById(characterId)?.name ?? "that person";
       setGuessId(null);
       setGuessOpen(false);
-      if (!data.finished) {
-        const left = data.guessesLeft;
+      if (data.redemption) {
         setPeek(false);
         setPass({
           ...pass,
           guessesLeft,
-          guessNote: `Not ${guessedName}! ${left} guess${left === 1 ? "" : "es"} left`,
-          turn: pass.turn === 0 ? 1 : 0,
+          redemption: true,
+          guessLocked: [pass.guessLocked[0], false],
+          guessNote: `${pass.names[0]} guessed correctly! ${pass.names[1]} gets 1 redemption guess to tie.`,
+          turn: 1,
         });
         setScreen("pass-handoff");
         return;
       }
-      setPass({ ...pass, guessesLeft, guessNote: "", winner: data.winner, recorded: true });
+      if (!data.finished) {
+        const left = data.guessesLeft;
+        const nextTurn = pass.turn === 0 ? 1 : 0;
+        const guessLocked: [boolean, boolean] = [...pass.guessLocked];
+        guessLocked[nextTurn] = false;
+        setPeek(false);
+        setPass({
+          ...pass,
+          guessesLeft,
+          guessLocked,
+          redemption: false,
+          guessNote: `Not ${guessedName}! ${left} guess${left === 1 ? "" : "es"} left`,
+          turn: nextTurn,
+        });
+        setScreen("pass-handoff");
+        return;
+      }
+      setPass({ ...pass, guessesLeft, guessNote: "", redemption: false, winner: data.winner, recorded: true });
       await loadLeaders();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save the guess");
@@ -312,7 +338,7 @@ export function GameApp() {
       <header className="topbar">
         <button className="brand" onClick={goHome} style={{ background: "none", border: 0, padding: 0 }}>
           <img src="/guess-who-logo.webp" alt="Guess WHO?" />
-          <small>Idea by Vishy</small>
+          <small><span className="studio-badge">SenGames</span> · Credit to Vishy for the idea</small>
         </button>
         <div className="top-actions">
           <button className="btn ghost" onClick={() => setRulesOpen(true)}>House Rules</button>
@@ -430,6 +456,8 @@ export function GameApp() {
                     guessLimit: started.guessLimit,
                     guessesLeft: [started.guessLimit, started.guessLimit],
                     guessNote: "",
+                    guessLocked: [false, false],
+                    redemption: false,
                     matchId: started.matchId,
                     matchToken: started.token,
                   });
@@ -581,6 +609,8 @@ export function GameApp() {
                         guessLimit: started.guessLimit,
                         guessesLeft: [started.guessLimit, started.guessLimit],
                         guessNote: "",
+                        guessLocked: [false, false],
+                        redemption: false,
                         matchId: started.matchId,
                         matchToken: started.token,
                       });
@@ -601,8 +631,23 @@ export function GameApp() {
                 <RankBadge ranked={pass.ranked} />
                 <span>Guesses left: {pass.guessesLeft[pass.turn]}/{pass.guessLimit}</span>
                 <span>{pass.names[pass.turn === 0 ? 1 : 0]}: {pass.guessesLeft[pass.turn === 0 ? 1 : 0]}/{pass.guessLimit}</span>
-                <button className="btn danger" onClick={() => setGuessOpen(true)}>Guess</button>
+                <button
+                  className="btn danger"
+                  disabled={pass.guessLocked[pass.turn] && !pass.redemption}
+                  title={pass.guessLocked[pass.turn] && !pass.redemption ? "Asked a question this turn — wait for your next turn to guess" : undefined}
+                  onClick={() => setGuessOpen(true)}
+                >
+                  Guess
+                </button>
               </div>
+              {pass.redemption ? (
+                <div className="info-banner">
+                  {pass.names[0]} guessed correctly. {pass.names[1]} gets 1 redemption guess to tie the game.
+                </div>
+              ) : null}
+              {pass.guessLocked[pass.turn] && !pass.redemption ? (
+                <div className="warn-banner">Asked a question this turn — wait for your next turn to guess</div>
+              ) : null}
               {pass.guessNote ? <div className="warn-banner">{pass.guessNote}</div> : null}
               <SecretPeek secretId={pass.secrets[pass.turn]} hidden={!peek} />
               <div className="row">
@@ -652,14 +697,60 @@ export function GameApp() {
                 }}
               />
               <div className="row">
-                <button className="btn secondary" onClick={() => finishPassTie()}>Call it a tie</button>
+                <button
+                  className="btn secondary"
+                  disabled={pass.redemption || pass.guessLocked[pass.turn]}
+                  onClick={async () => {
+                    setError("");
+                    try {
+                      await api("/api/pass", {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({
+                          action: "asked",
+                          matchId: pass.matchId,
+                          token: pass.matchToken,
+                          seat: pass.turn,
+                        }),
+                      });
+                      const guessLocked: [boolean, boolean] = [...pass.guessLocked];
+                      guessLocked[pass.turn] = true;
+                      setGuessOpen(false);
+                      setPass({ ...pass, guessLocked, guessNote: "" });
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not record the question");
+                    }
+                  }}
+                >
+                  Asked a question
+                </button>
+                <button className="btn secondary" disabled={pass.redemption} onClick={() => finishPassTie()}>Call it a tie</button>
                 <button
                   className="btn"
-                  onClick={() => {
-                    setPeek(false);
-                    setGuessOpen(false);
-                    setPass({ ...pass, turn: pass.turn === 0 ? 1 : 0, guessNote: "" });
-                    setScreen("pass-handoff");
+                  disabled={pass.redemption}
+                  onClick={async () => {
+                    setError("");
+                    try {
+                      await api("/api/pass", {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({
+                          action: "endTurn",
+                          matchId: pass.matchId,
+                          token: pass.matchToken,
+                          seat: pass.turn,
+                        }),
+                      });
+                      const nextTurn = pass.turn === 0 ? 1 : 0;
+                      const guessLocked: [boolean, boolean] = [...pass.guessLocked];
+                      guessLocked[nextTurn] = false;
+                      setPeek(false);
+                      setGuessOpen(false);
+                      setPass({ ...pass, turn: nextTurn, guessLocked, guessNote: "" });
+                      setScreen("pass-handoff");
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not end the turn");
+                    }
                   }}
                 >
                   End turn
@@ -725,14 +816,14 @@ export function GameApp() {
       )}
 
       <footer className="footer">
-        Idea by Vishy · If you mess up the board or forget to reset it, you will get eviscerated.
+        SenGames · Credit to Vishy for the idea · If you mess up the board or forget to reset it, you will get eviscerated.
       </footer>
 
       {rulesOpen && (
         <div className="modal-backdrop" onClick={() => setRulesOpen(false)}>
           <div className="modal-card stack" onClick={(e) => e.stopPropagation()}>
             <h2>House Rules</h2>
-            <p><strong>Idea by Vishy.</strong></p>
+            <p><strong>SenGames · Credit to Vishy for the idea.</strong></p>
             <p>Best Question: Do they Smell? Answer: Yes they do (the person has Evan)</p>
             <p>EVAN YOU SMELLLLLLLLL</p>
             <p>IF YOU GAME GETS MESSED UP IT DOESN&apos;T COUNT AS A WIN TIE OR LOSS</p>
@@ -866,7 +957,7 @@ function GuessModal({
       <div className="modal-card guess-modal stack" onClick={(e) => e.stopPropagation()}>
         <h2>Guess their person</h2>
         <p className="muted">
-          You can guess at any time. {ranked ? "Ranked" : "Unranked"} games allow {limit} guesses. A wrong guess uses one up.
+          Ask or guess on your turn, not both. {ranked ? "Ranked" : "Unranked"} games allow {limit} guesses. A wrong guess uses one up and ends the turn. If the first player guesses correctly, the second player gets one redemption guess to tie.
         </p>
         {error ? <div className="error">{error}</div> : null}
         <div className="guess-grid">
@@ -986,8 +1077,14 @@ function OnlineGame({
         </div>
         {error ? <div className="error">{error}</div> : null}
         {!room.opponent && <div className="info-banner">Share the code {room.code} or the copied link.</div>}
-        {room.status === "playing" && (
-          <div className="turn-banner">{yourTurn ? "Your turn — ask, flip, or guess." : `${room.opponent?.name ?? "Opponent"} is up. You can still flip cards or make a final guess.`}</div>
+        {room.status === "playing" && room.redemption && (
+          <div className="info-banner">
+            {room.you.goesFirst ? "You" : room.opponent?.name ?? "Player 1"} guessed correctly.{" "}
+            {room.you.goesFirst ? `${room.opponent?.name ?? "Player 2"} gets` : "You get"} 1 redemption guess to tie the game.
+          </div>
+        )}
+        {room.status === "playing" && !room.redemption && (
+          <div className="turn-banner">{yourTurn ? "Your turn — ask or guess, not both." : `${room.opponent?.name ?? "Opponent"} is up. You can still flip cards.`}</div>
         )}
       </div>
 
@@ -1027,11 +1124,25 @@ function OnlineGame({
               <PeekButton onPeek={setPeek} />
               <button className="btn secondary" onClick={() => act("undo")} disabled={!room.you.canUndo}>Undo</button>
               <button className="btn secondary" onClick={() => act("reset")}>Reset board</button>
-              <button className="btn secondary" onClick={() => act("endTurn")}>End turn</button>
+              <button className="btn secondary" disabled={!yourTurn || room.redemption} onClick={() => act("endTurn")}>End turn</button>
               <span>Guesses left: {room.you.guessesLeft}/{room.you.guessLimit}</span>
               {room.opponent ? <span>{room.opponent.name}: {room.opponent.guessesLeft}/{room.you.guessLimit}</span> : null}
-              <button className="btn danger" onClick={() => setGuessOpen(true)}>Guess</button>
+              <button
+                className="btn danger"
+                disabled={room.redemption ? room.you.goesFirst : !yourTurn || room.you.guessLocked}
+                title={
+                  room.you.guessLocked && !room.redemption
+                    ? "Asked a question this turn — wait for your next turn to guess"
+                    : undefined
+                }
+                onClick={() => setGuessOpen(true)}
+              >
+                {room.redemption && !room.you.goesFirst ? "Redemption guess" : "Guess"}
+              </button>
             </div>
+            {room.you.guessLocked && !room.redemption ? (
+              <div className="warn-banner">Asked a question this turn — wait for your next turn to guess</div>
+            ) : null}
             {room.lastGuess && !room.lastGuess.correct ? (
               <div className="warn-banner">
                 Not {characterById(room.lastGuess.characterId)?.name}!{" "}
@@ -1059,7 +1170,7 @@ function OnlineGame({
                 </div>
               </div>
             )}
-            <input className="field" value={question} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask a yes/no question" maxLength={140} />
+            <input className="field" value={question} disabled={!yourTurn || room.redemption} onChange={(e) => setQuestion(e.target.value)} placeholder="Ask a yes/no question" maxLength={140} />
             <div className="name-picks">
               {SUGGESTED.map((text) => (
                 <button key={text} className="chip" onClick={() => setQuestion(text)}>{text}</button>
@@ -1067,6 +1178,7 @@ function OnlineGame({
             </div>
             <button
               className="btn blue"
+              disabled={!yourTurn || room.redemption}
               onClick={async () => {
                 await act("ask", { text: question });
                 setQuestion("");
@@ -1083,7 +1195,7 @@ function OnlineGame({
                 </div>
               </div>
             ) : (
-              <button className="btn secondary" onClick={() => act("proposeTie")}>Offer a tie</button>
+              <button className="btn secondary" disabled={room.redemption} onClick={() => act("proposeTie")}>Offer a tie</button>
             )}
             <div className="qa-log">
               {room.qa.length === 0 ? <div className="muted">No questions yet.</div> : null}

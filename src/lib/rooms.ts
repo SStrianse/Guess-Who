@@ -29,6 +29,7 @@ function emptyPlayer(name: string): PlayerRecord {
     ready: false,
     lastSeen: Date.now(),
     guessesLeft: 0,
+    guessLocked: false,
   };
 }
 
@@ -41,7 +42,18 @@ function freshBoard(player: PlayerRecord): PlayerRecord {
     ready: false,
     lastSeen: Date.now(),
     guessesLeft: 0,
+    guessLocked: false,
   };
+}
+
+function firstPlayerId(state: RoomState): string | null {
+  return state.firstPlayerId ?? state.players[0]?.id ?? null;
+}
+
+function beginTurn(state: RoomState, playerId: string) {
+  state.turnPlayerId = playerId;
+  const player = state.players.find((p) => p.id === playerId);
+  if (player) player.guessLocked = false;
 }
 
 export function publicRoom(state: RoomState, you: PlayerRecord, version: number): PublicRoom {
@@ -62,6 +74,8 @@ export function publicRoom(state: RoomState, you: PlayerRecord, version: number)
       canUndo: you.history.length > 0,
       guessesLeft: you.guessesLeft ?? limit,
       guessLimit: limit,
+      guessLocked: Boolean(you.guessLocked),
+      goesFirst: firstPlayerId(state) === you.id,
     },
     opponent: opponent
       ? {
@@ -76,6 +90,8 @@ export function publicRoom(state: RoomState, you: PlayerRecord, version: number)
       : null,
     qa: state.qa,
     turnPlayerId: state.turnPlayerId,
+    firstPlayerId: firstPlayerId(state),
+    redemption: Boolean(state.redemption),
     outcome: state.outcome,
     winnerId: state.winnerId,
     lastGuess: state.lastGuess,
@@ -151,6 +167,8 @@ export async function createRoom(name: string, ranked = true): Promise<{ token: 
       players: [host],
       qa: [],
       turnPlayerId: null,
+      firstPlayerId: null,
+      redemption: false,
       winnerId: null,
       outcome: null,
       lastGuess: null,
@@ -216,7 +234,9 @@ function maybeStart(state: RoomState) {
     state.status === "lobby"
   ) {
     state.status = "playing";
-    state.turnPlayerId = state.players[0].id;
+    state.firstPlayerId = state.players[0].id;
+    state.redemption = false;
+    beginTurn(state, state.players[0].id);
     state.qa = [];
     state.winnerId = null;
     state.outcome = null;
@@ -224,7 +244,10 @@ function maybeStart(state: RoomState) {
     state.tieProposedBy = null;
     state.rematchVotes = [];
     const limit = guessLimit(state.ranked !== false);
-    for (const player of state.players) player.guessesLeft = limit;
+    for (const player of state.players) {
+      player.guessesLeft = limit;
+      player.guessLocked = false;
+    }
   }
 }
 
@@ -314,6 +337,8 @@ export async function act(
 
     if (action === "ask") {
       if (state.status !== "playing") throw Object.assign(new Error("Game is not in play"), { status: 400 });
+      if (state.redemption) throw Object.assign(new Error("Redemption is a guess only"), { status: 400 });
+      if (state.turnPlayerId !== you.id) throw Object.assign(new Error("Wait for your turn to ask"), { status: 400 });
       const text = String(payload.text ?? "").replace(/\s+/g, " ").trim().slice(0, 140);
       if (!text) throw Object.assign(new Error("Type a question"), { status: 400 });
       if (state.qa.length >= 80) throw Object.assign(new Error("Question log is full"), { status: 400 });
@@ -325,11 +350,13 @@ export async function act(
         answer: null,
         createdAt: Date.now(),
       });
+      you.guessLocked = true;
       return;
     }
 
     if (action === "answer") {
       if (state.status !== "playing") throw Object.assign(new Error("Game is not in play"), { status: 400 });
+      if (state.redemption) throw Object.assign(new Error("Redemption is a guess only"), { status: 400 });
       const qaId = String(payload.qaId ?? "");
       const value = payload.value === "yes" || payload.value === "no" ? payload.value : null;
       if (!value) throw Object.assign(new Error("Answer yes or no"), { status: 400 });
@@ -337,15 +364,15 @@ export async function act(
       if (!entry) throw Object.assign(new Error("Question not found"), { status: 404 });
       if (entry.fromId === you.id) throw Object.assign(new Error("Wait for your opponent to answer"), { status: 400 });
       entry.answer = value;
-      if (opponent) state.turnPlayerId = opponent.id === you.id ? state.players[0].id : you.id;
-      // after answering, it becomes the asker's turn again? Classic: answerer then asks.
-      state.turnPlayerId = you.id;
+      beginTurn(state, you.id);
       return;
     }
 
     if (action === "endTurn") {
       if (state.status !== "playing" || !opponent) return;
-      state.turnPlayerId = opponent.id;
+      if (state.redemption) throw Object.assign(new Error("Redemption is a guess only"), { status: 400 });
+      if (state.turnPlayerId !== you.id) throw Object.assign(new Error("Wait for your turn"), { status: 400 });
+      beginTurn(state, opponent.id);
       return;
     }
 
@@ -354,13 +381,52 @@ export async function act(
       if (!opponent?.secretId) throw Object.assign(new Error("Opponent has not picked"), { status: 400 });
       const characterId = String(payload.characterId ?? "");
       if (!CHARACTER_IDS.has(characterId)) throw Object.assign(new Error("Unknown character"), { status: 400 });
-      const limit = guessLimit(state.ranked !== false);
-      const left = you.guessesLeft ?? limit;
-      if (left <= 0) throw Object.assign(new Error("No guesses left"), { status: 400 });
+      const guessed = characterById(characterId)?.name ?? "that person";
       const correct = opponent.secretId === characterId;
       state.lastGuess = { byId: you.id, characterId, correct };
       state.tieProposedBy = null;
+
+      if (state.redemption) {
+        const secondId = state.players.find((p) => p.id !== firstPlayerId(state))?.id;
+        if (you.id !== secondId) {
+          throw Object.assign(new Error("Only the second player gets the redemption guess"), { status: 400 });
+        }
+        state.redemption = false;
+        state.status = "finished";
+        if (correct) {
+          state.outcome = "tie";
+          state.winnerId = null;
+        } else {
+          state.outcome = "win";
+          state.winnerId = firstPlayerId(state);
+        }
+        await finishIfNeeded(state);
+        return;
+      }
+
+      if (state.turnPlayerId !== you.id) {
+        throw Object.assign(new Error("Wait for your turn to guess"), { status: 400 });
+      }
+      if (you.guessLocked) {
+        throw Object.assign(new Error("Asked a question this turn — wait for your next turn to guess"), { status: 400 });
+      }
+      const limit = guessLimit(state.ranked !== false);
+      const left = you.guessesLeft ?? limit;
+      if (left <= 0) throw Object.assign(new Error("No guesses left"), { status: 400 });
       if (correct) {
+        if (you.id === firstPlayerId(state) && opponent) {
+          state.redemption = true;
+          beginTurn(state, opponent.id);
+          state.qa.push({
+            id: randomUUID(),
+            fromId: you.id,
+            fromName: you.name,
+            text: `Guessed ${guessed} — correct. ${opponent.name} gets 1 redemption guess to tie.`,
+            answer: "yes",
+            createdAt: Date.now(),
+          });
+          return;
+        }
         state.status = "finished";
         state.outcome = "win";
         state.winnerId = you.id;
@@ -369,8 +435,7 @@ export async function act(
       }
       you.guessesLeft = left - 1;
       if (you.guessesLeft > 0) {
-        if (opponent) state.turnPlayerId = opponent.id;
-        const guessed = characterById(characterId)?.name ?? "that person";
+        if (opponent) beginTurn(state, opponent.id);
         const remaining = you.guessesLeft;
         state.qa.push({
           id: randomUUID(),
@@ -391,12 +456,14 @@ export async function act(
 
     if (action === "proposeTie") {
       if (state.status !== "playing") throw Object.assign(new Error("Game is not in play"), { status: 400 });
+      if (state.redemption) throw Object.assign(new Error("Redemption is a guess only"), { status: 400 });
       state.tieProposedBy = you.id;
       return;
     }
 
     if (action === "acceptTie") {
       if (state.status !== "playing") throw Object.assign(new Error("Game is not in play"), { status: 400 });
+      if (state.redemption) throw Object.assign(new Error("Redemption is a guess only"), { status: 400 });
       if (!state.tieProposedBy || state.tieProposedBy === you.id) {
         throw Object.assign(new Error("No tie offer to accept"), { status: 400 });
       }
@@ -422,6 +489,8 @@ export async function act(
         state.players = state.players.map(freshBoard);
         state.qa = [];
         state.turnPlayerId = null;
+        state.firstPlayerId = null;
+        state.redemption = false;
         state.winnerId = null;
         state.outcome = null;
         state.lastGuess = null;

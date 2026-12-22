@@ -19,6 +19,7 @@ export type PlayerRecord = {
   ready: boolean;
   lastSeen: number;
   guessesLeft: number;
+  guessLocked: boolean;
 };
 
 export type RoomState = {
@@ -29,6 +30,8 @@ export type RoomState = {
   players: PlayerRecord[];
   qa: QaEntry[];
   turnPlayerId: string | null;
+  firstPlayerId: string | null;
+  redemption: boolean;
   winnerId: string | null;
   outcome: "win" | "tie" | null;
   lastGuess: { byId: string; characterId: string; correct: boolean } | null;
@@ -62,10 +65,14 @@ export type PublicRoom = {
     canUndo: boolean;
     guessesLeft: number;
     guessLimit: number;
+    guessLocked: boolean;
+    goesFirst: boolean;
   };
   opponent: PublicPlayer | null;
   qa: QaEntry[];
   turnPlayerId: string | null;
+  firstPlayerId: string | null;
+  redemption: boolean;
   outcome: "win" | "tie" | null;
   winnerId: string | null;
   lastGuess: { byId: string; characterId: string; correct: boolean } | null;

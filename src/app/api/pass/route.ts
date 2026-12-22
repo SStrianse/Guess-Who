@@ -1,6 +1,6 @@
 import { errorResponse, json } from "@/lib/http";
 import { clientKey, takeLimit } from "@/lib/limits";
-import { guessPass, pickPassSecret, startPassMatch, tiePass } from "@/lib/pass";
+import { endPassTurn, guessPass, markPassAsked, pickPassSecret, startPassMatch, tiePass } from "@/lib/pass";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,6 +36,14 @@ export async function POST(request: Request) {
     if (action === "guess") {
       const result = await guessPass(matchId, token, Number(body.seat), String(body.characterId ?? ""));
       return json(result);
+    }
+    if (action === "asked") {
+      await markPassAsked(matchId, token, Number(body.seat));
+      return json({ ok: true });
+    }
+    if (action === "endTurn") {
+      await endPassTurn(matchId, token, Number(body.seat));
+      return json({ ok: true });
     }
     if (action === "tie") {
       await tiePass(matchId, token);

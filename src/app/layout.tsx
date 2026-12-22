@@ -15,7 +15,7 @@ const body = Nunito({
 
 export const metadata: Metadata = {
   title: "Guess WHO?",
-  description: "Class Guess WHO? board game — Idea by Vishy.",
+  description: "Class Guess WHO? board game — SenGames · Credit to Vishy for the idea.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -65,6 +65,15 @@ img { max-width: 100%; display: block; }
   filter: drop-shadow(0 8px 0 rgba(0, 0, 0, 0.18));
 }
 
+.studio-badge {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: #f4c542;
+  color: #3a2a00;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
 .brand small {
   display: block;
   color: #ffe9a8;
