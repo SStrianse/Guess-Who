@@ -369,6 +369,38 @@ img { max-width: 100%; display: block; }
 
 .qa-item .who { font-weight: 900; font-size: 0.85rem; }
 
+.lobby-chat {
+  display: grid;
+  gap: 10px;
+  padding-top: 6px;
+}
+
+.lobby-chat h2 {
+  font-family: var(--font-display), Impact, sans-serif;
+  margin: 0;
+}
+
+.chat-log {
+  display: grid;
+  gap: 8px;
+  max-height: 240px;
+  overflow: auto;
+  background: white;
+  border-radius: 16px;
+  padding: 10px;
+}
+
+.chat-line .who {
+  font-weight: 900;
+  font-size: 0.85rem;
+}
+
+.chat-compose {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) 1fr auto;
+  gap: 8px;
+}
+
 .footer {
   margin-top: 18px;
   color: #ffe9a8;
@@ -572,7 +604,7 @@ th { background: #ffe9a8; }
 }
 
 @media (max-width: 860px) {
-  .mode-grid, .play-layout { grid-template-columns: 1fr; }
+  .mode-grid, .play-layout, .chat-compose { grid-template-columns: 1fr; }
   .grid, .guess-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .card { aspect-ratio: 3 / 4.3; }
   .topbar { align-items: flex-start; flex-direction: column; }

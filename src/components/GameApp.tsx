@@ -1,9 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Board, SecretPeek } from "@/components/Board";
 import { CHARACTERS, ROSTER_NAMES, characterById, guessLimit } from "@/lib/characters";
 import type { LeaderboardRow, PublicRoom } from "@/lib/types";
+
+type ChatMessage = {
+  id: string;
+  name: string;
+  text: string;
+  createdAt: number;
+};
 
 type Screen =
   | "home"
@@ -81,12 +88,42 @@ export function GameApp() {
   const [freeBoard, setFreeBoard] = useState<string[]>([]);
   const [freeHistory, setFreeHistory] = useState<string[][]>([]);
   const [freePeek, setFreePeek] = useState(false);
+  const [chatName, setChatName] = useState("");
+  const [chatText, setChatText] = useState("");
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatError, setChatError] = useState("");
+  const chatLogRef = useRef<HTMLDivElement | null>(null);
 
   const loadLeaders = useCallback(async () => {
     const data = await api<{ live: LeaderboardRow[]; archive: LeaderboardRow[] }>("/api/leaderboard");
     setLeaders(data.live);
     setArchive(data.archive);
   }, []);
+
+  const loadChat = useCallback(async () => {
+    const data = await api<{ messages: ChatMessage[] }>("/api/chat");
+    setChatMessages(data.messages);
+  }, []);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("guesswho:chat-name");
+    if (saved) setChatName(saved);
+  }, []);
+
+  useEffect(() => {
+    if (screen !== "home" && screen !== "create" && screen !== "join") return;
+    loadChat().catch(() => undefined);
+    const id = window.setInterval(() => {
+      loadChat().catch(() => undefined);
+    }, 1500);
+    return () => window.clearInterval(id);
+  }, [screen, loadChat]);
+
+  useEffect(() => {
+    const log = chatLogRef.current;
+    if (!log) return;
+    log.scrollTop = log.scrollHeight;
+  }, [chatMessages.length, screen]);
 
   useEffect(() => {
     loadLeaders().catch(() => undefined);
@@ -204,6 +241,24 @@ export function GameApp() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Action failed");
       return false;
+    }
+  }
+
+  async function sendChat() {
+    const sender = (chatName || name).trim();
+    setChatError("");
+    try {
+      await api("/api/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: sender, text: chatText }),
+      });
+      localStorage.setItem("guesswho:chat-name", sender);
+      setChatName(sender);
+      setChatText("");
+      await loadChat();
+    } catch (err) {
+      setChatError(err instanceof Error ? err.message : "Could not send that message");
     }
   }
 
@@ -338,7 +393,7 @@ export function GameApp() {
       <header className="topbar">
         <button className="brand" onClick={goHome} style={{ background: "none", border: 0, padding: 0 }}>
           <img src="/guess-who-logo.webp" alt="Guess WHO?" />
-          <small><span className="studio-badge">SenGames</span> · Credit to Vishy for the idea</small>
+          <small><span className="studio-badge">SenStudio</span> · Credit to Vishy for the idea</small>
         </button>
         <div className="top-actions">
           <button className="btn ghost" onClick={() => setRulesOpen(true)}>House Rules</button>
@@ -371,6 +426,16 @@ export function GameApp() {
               Jump in solo, get a random person, and flip cards while you play out loud.
             </button>
           </div>
+          <LobbyChat
+            name={chatName}
+            setName={setChatName}
+            text={chatText}
+            setText={setChatText}
+            messages={chatMessages}
+            error={chatError}
+            logRef={chatLogRef}
+            onSend={sendChat}
+          />
         </section>
       )}
 
@@ -397,6 +462,16 @@ export function GameApp() {
             </button>
             <button className="btn secondary" onClick={goHome}>Back</button>
           </div>
+          <LobbyChat
+            name={chatName || name}
+            setName={setChatName}
+            text={chatText}
+            setText={setChatText}
+            messages={chatMessages}
+            error={chatError}
+            logRef={chatLogRef}
+            onSend={sendChat}
+          />
         </section>
       )}
 
@@ -816,14 +891,14 @@ export function GameApp() {
       )}
 
       <footer className="footer">
-        SenGames · Credit to Vishy for the idea · If you mess up the board or forget to reset it, you will get eviscerated.
+        SenStudio · Credit to Vishy for the idea · If you mess up the board or forget to reset it, you will get eviscerated.
       </footer>
 
       {rulesOpen && (
         <div className="modal-backdrop" onClick={() => setRulesOpen(false)}>
           <div className="modal-card stack" onClick={(e) => e.stopPropagation()}>
             <h2>House Rules</h2>
-            <p><strong>SenGames · Credit to Vishy for the idea.</strong></p>
+            <p><strong>SenStudio · Credit to Vishy for the idea.</strong></p>
             <p>Best Question: Do they Smell? Answer: Yes they do (the person has Evan)</p>
             <p>EVAN YOU SMELLLLLLLLL</p>
             <p>IF YOU GAME GETS MESSED UP IT DOESN&apos;T COUNT AS A WIN TIE OR LOSS</p>
@@ -980,6 +1055,68 @@ function GuessModal({
           <button className="btn secondary" onClick={onClose}>Cancel</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+function LobbyChat({
+  name,
+  setName,
+  text,
+  setText,
+  messages,
+  error,
+  logRef,
+  onSend,
+}: {
+  name: string;
+  setName: (value: string) => void;
+  text: string;
+  setText: (value: string) => void;
+  messages: ChatMessage[];
+  error: string;
+  logRef: { current: HTMLDivElement | null };
+  onSend: () => void | Promise<void>;
+}) {
+  return (
+    <div className="lobby-chat">
+      <h2>Lobby chat</h2>
+      <p className="muted">Everyone in the lobby can see this chat.</p>
+      <div className="chat-log" ref={logRef}>
+        {messages.length === 0 ? <div className="muted">No messages yet. Say hi.</div> : null}
+        {messages.map((message) => (
+          <div className="chat-line" key={message.id}>
+            <div className="who">{message.name}</div>
+            <div>{message.text}</div>
+          </div>
+        ))}
+      </div>
+      {error ? <div className="error">{error}</div> : null}
+      <form
+        className="chat-compose"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void onSend();
+        }}
+      >
+        <input
+          className="field"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          placeholder="Your name"
+          maxLength={24}
+          aria-label="Chat name"
+        />
+        <input
+          className="field"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+          placeholder="Message the lobby"
+          maxLength={200}
+          aria-label="Chat message"
+        />
+        <button className="btn" type="submit" disabled={!name.trim() || !text.trim()}>Send</button>
+      </form>
     </div>
   );
 }
