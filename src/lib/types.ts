@@ -1,0 +1,79 @@
+export type RoomStatus = "lobby" | "playing" | "finished";
+
+export type QaEntry = {
+  id: string;
+  fromId: string;
+  fromName: string;
+  text: string;
+  answer: "yes" | "no" | null;
+  createdAt: number;
+};
+
+export type PlayerRecord = {
+  id: string;
+  token: string;
+  name: string;
+  secretId: string | null;
+  eliminated: string[];
+  history: string[][];
+  ready: boolean;
+  lastSeen: number;
+};
+
+export type RoomState = {
+  code: string;
+  status: RoomStatus;
+  gameId: string;
+  players: PlayerRecord[];
+  qa: QaEntry[];
+  turnPlayerId: string | null;
+  winnerId: string | null;
+  outcome: "win" | "tie" | null;
+  lastGuess: { byId: string; characterId: string; correct: boolean } | null;
+  tieProposedBy: string | null;
+  rematchVotes: string[];
+  leaderboardApplied: boolean;
+  createdAt: number;
+};
+
+export type PublicPlayer = {
+  id: string;
+  name: string;
+  ready: boolean;
+  hasSecret: boolean;
+  eliminatedCount: number;
+  connected: boolean;
+};
+
+export type PublicRoom = {
+  code: string;
+  status: RoomStatus;
+  version: number;
+  you: {
+    id: string;
+    name: string;
+    secretId: string | null;
+    eliminated: string[];
+    ready: boolean;
+    canUndo: boolean;
+  };
+  opponent: PublicPlayer | null;
+  qa: QaEntry[];
+  turnPlayerId: string | null;
+  outcome: "win" | "tie" | null;
+  winnerId: string | null;
+  lastGuess: { byId: string; characterId: string; correct: boolean } | null;
+  tieProposedBy: string | null;
+  rematchVotes: string[];
+  reveal: { you: string | null; opponent: string | null } | null;
+};
+
+export type LeaderboardRow = {
+  id: string;
+  name: string;
+  wins: number;
+  losses: number;
+  ties: number;
+  gamesPlayed: number;
+  winPct: number;
+};
