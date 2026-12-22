@@ -25,6 +25,8 @@ type PassState = {
   picking: 0 | 1;
   winner: 0 | 1 | "tie" | null;
   recorded: boolean;
+  matchId: string;
+  matchToken: string;
 };
 
 const SUGGESTED = [
@@ -218,26 +220,51 @@ export function GameApp() {
     return { board: next, history: nextHistory };
   }
 
-  async function finishPass(winner: 0 | 1 | "tie") {
+  async function startPassMatch(names: [string, string]) {
+    const data = await api<{ matchId: string; token: string }>("/api/pass", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "start", playerA: names[0], playerB: names[1] }),
+    });
+    return data;
+  }
+
+  async function finishPassGuess(characterId: string) {
     if (!pass) return;
-    const next = { ...pass, winner, recorded: true };
-    setPass(next);
-    const outcome = winner === "tie" ? "tie" : winner === 0 ? "a" : "b";
+    setError("");
     try {
-      await api("/api/leaderboard", {
+      const data = await api<{ winner: 0 | 1 }>("/api/pass", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          gameId: crypto.randomUUID(),
-          playerA: pass.names[0],
-          playerB: pass.names[1],
-          outcome,
-          mode: "pass",
+          action: "guess",
+          matchId: pass.matchId,
+          token: pass.matchToken,
+          seat: pass.turn,
+          characterId,
         }),
       });
+      setPass({ ...pass, winner: data.winner, recorded: true });
+      setGuessId(null);
       await loadLeaders();
-    } catch {
-      // local play still ends even if the board cannot be saved
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the guess");
+    }
+  }
+
+  async function finishPassTie() {
+    if (!pass) return;
+    setError("");
+    try {
+      await api("/api/pass", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "tie", matchId: pass.matchId, token: pass.matchToken }),
+      });
+      setPass({ ...pass, winner: "tie", recorded: true });
+      await loadLeaders();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the tie");
     }
   }
 
@@ -343,24 +370,37 @@ export function GameApp() {
             <button
               className="btn"
               disabled={!passNames[0].trim() || !passNames[1].trim()}
-              onClick={() => {
-                setPass({
-                  names: [passNames[0].trim(), passNames[1].trim()],
-                  secrets: [null, null],
-                  boards: [[], []],
-                  history: [[], []],
-                  turn: 0,
-                  picking: 0,
-                  winner: null,
-                  recorded: false,
-                });
-                setScreen("pass-pick");
+              onClick={async () => {
+                const names: [string, string] = [passNames[0].trim(), passNames[1].trim()];
+                setBusy(true);
+                setError("");
+                try {
+                  const started = await startPassMatch(names);
+                  setPass({
+                    names,
+                    secrets: [null, null],
+                    boards: [[], []],
+                    history: [[], []],
+                    turn: 0,
+                    picking: 0,
+                    winner: null,
+                    recorded: false,
+                    matchId: started.matchId,
+                    matchToken: started.token,
+                  });
+                  setScreen("pass-pick");
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not start the game");
+                } finally {
+                  setBusy(false);
+                }
               }}
             >
               Start
             </button>
             <button className="btn secondary" onClick={goHome}>Back</button>
           </div>
+          {error ? <div className="error">{error}</div> : null}
         </section>
       )}
 
@@ -396,13 +436,31 @@ export function GameApp() {
             <button
               className="btn"
               disabled={!pass.secrets[pass.picking]}
-              onClick={() => {
-                if (pass.picking === 0) {
-                  setPass({ ...pass, picking: 1 });
-                  setScreen("pass-handoff");
-                } else {
-                  setPass({ ...pass, turn: 0 });
-                  setScreen("pass-handoff");
+              onClick={async () => {
+                const secret = pass.secrets[pass.picking];
+                if (!secret) return;
+                setError("");
+                try {
+                  await api("/api/pass", {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({
+                      action: "pick",
+                      matchId: pass.matchId,
+                      token: pass.matchToken,
+                      seat: pass.picking,
+                      characterId: secret,
+                    }),
+                  });
+                  if (pass.picking === 0) {
+                    setPass({ ...pass, picking: 1 });
+                    setScreen("pass-handoff");
+                  } else {
+                    setPass({ ...pass, turn: 0 });
+                    setScreen("pass-handoff");
+                  }
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not lock that person");
                 }
               }}
             >
@@ -435,6 +493,7 @@ export function GameApp() {
 
       {screen === "pass-play" && pass && (
         <section className="stack">
+          {error ? <div className="error">{error}</div> : null}
           {pass.winner != null ? (
             <div className="panel stack">
               <h2>
@@ -451,18 +510,26 @@ export function GameApp() {
               <div className="row">
                 <button
                   className="btn"
-                  onClick={() => {
-                    setPass({
-                      ...pass,
-                      secrets: [null, null],
-                      boards: [[], []],
-                      history: [[], []],
-                      turn: 0,
-                      picking: 0,
-                      winner: null,
-                      recorded: false,
-                    });
-                    setScreen("pass-pick");
+                  onClick={async () => {
+                    setError("");
+                    try {
+                      const started = await startPassMatch(pass.names);
+                      setPass({
+                        ...pass,
+                        secrets: [null, null],
+                        boards: [[], []],
+                        history: [[], []],
+                        turn: 0,
+                        picking: 0,
+                        winner: null,
+                        recorded: false,
+                        matchId: started.matchId,
+                        matchToken: started.token,
+                      });
+                      setScreen("pass-pick");
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not start a rematch");
+                    }
                   }}
                 >
                   Rematch
@@ -537,15 +604,12 @@ export function GameApp() {
                     className="btn danger"
                     disabled={!guessId}
                     onClick={() => {
-                      const opponent = pass.turn === 0 ? 1 : 0;
-                      const correct = pass.secrets[opponent] === guessId;
-                      setGuessId(null);
-                      finishPass(correct ? pass.turn : opponent);
+                      if (guessId) finishPassGuess(guessId);
                     }}
                   >
                     Final guess
                   </button>
-                  <button className="btn secondary" onClick={() => finishPass("tie")}>Call it a tie</button>
+                  <button className="btn secondary" onClick={() => finishPassTie()}>Call it a tie</button>
                   <button
                     className="btn"
                     onClick={() => {

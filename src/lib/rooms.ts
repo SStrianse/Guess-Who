@@ -128,6 +128,10 @@ export async function createRoom(name: string): Promise<{ token: string; room: P
   if (!cleaned) throw Object.assign(new Error("Pick a name"), { status: 400 });
 
   await sql("delete from rooms where updated_at < now() - interval '12 hours'");
+  const openRooms = await sql<{ count: string }>("select count(*)::text as count from rooms");
+  if (Number(openRooms[0]?.count ?? 0) >= 150) {
+    throw Object.assign(new Error("Too many rooms are open right now. Try again later."), { status: 429 });
+  }
 
   for (let i = 0; i < 12; i++) {
     const code = newCode();

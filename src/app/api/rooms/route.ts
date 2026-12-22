@@ -1,4 +1,5 @@
 import { errorResponse, json } from "@/lib/http";
+import { clientKey, takeLimit } from "@/lib/limits";
 import { createRoom, joinRoom } from "@/lib/rooms";
 
 export const runtime = "nodejs";
@@ -11,6 +12,7 @@ export async function POST(request: Request) {
       const result = await joinRoom(String(body.code ?? ""), String(body.name ?? ""));
       return json(result);
     }
+    await takeLimit(`room:${clientKey(request)}`, 12, 10);
     const result = await createRoom(String(body.name ?? ""));
     return json(result);
   } catch (error) {
