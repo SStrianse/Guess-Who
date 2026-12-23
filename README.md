@@ -15,7 +15,7 @@ The app uses Postgres when `DATABASE_URL` is set, and a local PGlite database ot
 
 ## GitHub Pages
 
-The GitHub Pages build serves the game at `https://sstrianse.github.io/Guess-Who/` and sends online rooms, chat, presence, and the leaderboard to `https://docccc.apps.grok.bot`.
+Play the game at [https://sstrianse.github.io/Guess-Who/](https://sstrianse.github.io/Guess-Who/). Online rooms, chat, presence, and the leaderboard use `https://docccc.apps.grok.bot`.
 
 ```bash
 npm install
