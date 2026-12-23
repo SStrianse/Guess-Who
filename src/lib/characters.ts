@@ -1,3 +1,5 @@
+import { withBasePath } from "./paths";
+
 export type Character = {
   id: string;
   name: string;
@@ -6,7 +8,7 @@ export type Character = {
 };
 
 /** Board order from the class slides, left to right, top to bottom. */
-export const CHARACTERS: Character[] = [
+const CHARACTER_DEFS: Character[] = [
   { id: "sean", name: "Sean", image: "/characters/sean.webp" },
   { id: "owen", name: "Owen", alias: "King O", image: "/characters/owen.webp" },
   { id: "lily", name: "Lily", image: "/characters/lily.webp" },
@@ -38,6 +40,11 @@ export const CHARACTERS: Character[] = [
   { id: "mia", name: "Mia", image: "/characters/mia.webp" },
   { id: "kat", name: "Kat", image: "/characters/kat.webp" },
 ];
+
+export const CHARACTERS: Character[] = CHARACTER_DEFS.map((character) => ({
+  ...character,
+  image: withBasePath(character.image),
+}));
 
 export const CHARACTER_IDS = new Set(CHARACTERS.map((c) => c.id));
 
