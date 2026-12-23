@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Board, SecretPeek } from "@/components/Board";
 import { CHARACTERS, ROSTER_NAMES, characterById, guessLimit } from "@/lib/characters";
-import { apiUrl, withBasePath } from "@/lib/paths";
+import { apiUrl, pagePath, withBasePath } from "@/lib/paths";
 import type { LeaderboardRow, OpenRoom, PublicRoom } from "@/lib/types";
 
 type ChatMessage = {
@@ -216,7 +216,7 @@ export function GameApp() {
           setRoom(data.room);
           setJoinWait(null);
           setScreen("online");
-          window.history.replaceState(null, "", `?room=${data.room.code}`);
+          window.history.replaceState(null, "", pagePath(`room=${data.room.code}`));
         })
         .catch((err) => {
           setJoinWait(null);
@@ -273,7 +273,7 @@ export function GameApp() {
       setToken(data.token);
       setRoom(data.room);
       setScreen("online");
-      window.history.replaceState(null, "", `?room=${data.room.code}`);
+      window.history.replaceState(null, "", pagePath(`room=${data.room.code}`));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not create room");
     } finally {
@@ -327,7 +327,7 @@ export function GameApp() {
       setToken(data.token);
       setRoom(data.room);
       setScreen("online");
-      window.history.replaceState(null, "", `?room=${data.room.code}`);
+      window.history.replaceState(null, "", pagePath(`room=${data.room.code}`));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not join room");
     } finally {
@@ -384,12 +384,12 @@ export function GameApp() {
     setToken("");
     setError("");
     setGuessOpen(false);
-    window.history.replaceState(null, "", "/");
+    window.history.replaceState(null, "", pagePath());
   }
 
   async function copyLink() {
     if (!room) return;
-    const url = `${window.location.origin}/?room=${room.code}`;
+    const url = `${window.location.origin}${pagePath(`room=${room.code}`)}`;
     await navigator.clipboard.writeText(url);
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1500);

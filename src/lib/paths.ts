@@ -9,3 +9,9 @@ export function withBasePath(path: string): string {
 export function apiUrl(path: string): string {
   return `${apiBase}${path}`;
 }
+
+export function pagePath(search = ""): string {
+  const path = withBasePath("/");
+  if (!search) return path;
+  return `${path}${search.startsWith("?") ? search : `?${search}`}`;
+}
