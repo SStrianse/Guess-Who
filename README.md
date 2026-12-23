@@ -12,3 +12,12 @@ env -u DATABASE_URL npm run dev
 ```
 
 The app uses Postgres when `DATABASE_URL` is set, and a local PGlite database otherwise.
+
+## GitHub Pages
+
+The GitHub Pages build serves the game at `https://sstrianse.github.io/Guess-Who/` and sends online rooms, chat, presence, and the leaderboard to `https://docccc.apps.grok.bot`.
+
+```bash
+npm install
+npm run build:pages
+```

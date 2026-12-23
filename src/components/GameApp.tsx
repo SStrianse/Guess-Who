@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Board, SecretPeek } from "@/components/Board";
 import { CHARACTERS, ROSTER_NAMES, characterById, guessLimit } from "@/lib/characters";
+import { apiUrl, withBasePath } from "@/lib/paths";
 import type { LeaderboardRow, OpenRoom, PublicRoom } from "@/lib/types";
 
 type ChatMessage = {
@@ -54,7 +55,7 @@ function sessionKey(code: string) {
 }
 
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const res = await fetch(apiUrl(url), init);
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(data.error || "Request failed");
   return data;
@@ -507,7 +508,7 @@ export function GameApp() {
     <div className="app-shell">
       <header className="topbar">
         <button className="brand" onClick={goHome} style={{ background: "none", border: 0, padding: 0 }}>
-          <img src="/guess-who-logo.webp" alt="Guess WHO?" />
+          <img src={withBasePath("/guess-who-logo.webp")} alt="Guess WHO?" />
           <small><span className="studio-badge">SenStudio</span> · Credit to Vishy for the idea</small>
         </button>
         <div className="top-actions">
